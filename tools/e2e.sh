@@ -20,7 +20,13 @@
 #      the jar's level cost per step, keeping the stored tool; leather and a
 #      nine-slot belt produce no result (`tools/anvil_check.py`);
 #  10. with CONTROL_GAME, the same world on a game without the package knows no
-#      belt and no `/toolbelt`.
+#      belt and no `/toolbelt`;
+#  11. a bundle (container-bearing) is refused like the shulker box;
+#  12. both click paths on the delivered bytes: `right_click_block` insert on a
+#      chest (the chest does not open; with an empty hand the same click does),
+#      `right_click_block` menu-open and the open menu refreshing after a
+#      `/toolbelt put` while it is open, a sneak extract through `use_item`
+#      (air) and one through `right_click_block` (block) — every readout exact.
 #
 # SELFTEST=1 asserts the impossible (the refused stone is in the belt), which
 # must fail: it proves the storage assertions are not vacuous.
@@ -81,6 +87,7 @@ give_hotbar() { # item
     ctl wait 3 >/dev/null
 }
 select_belt() { ctl select 1 >/dev/null; ctl wait 2 >/dev/null; }
+sneaking() { ctl state | jq -r '.player.sneaking // false'; }
 open_menu() {
     ctl chat "/toolbelt menu" >/dev/null
     ctl wait 5 >/dev/null
@@ -192,17 +199,22 @@ echo "readout: $line"
 ctl close >/dev/null
 ctl wait 4
 
-say "a right-click with an off-hand tool inserts it"
+say "a right-click with an off-hand tool inserts it (use_item path, exact readout)"
 ctl command "item replace entity @s hotbar.0 with $BELT 1" >/dev/null
 ctl command "item replace entity @s weapon.offhand with minecraft:iron_shovel 1" >/dev/null
 ctl wait 4
 select_belt
 ctl wait 2
+before=$(info)
+echo "readout before: $before"
+[ "$before" = "toolbelt:belt size=2 slots=0/2 contents=[]" ] || fail "the fresh belt before the air click is not exactly empty: $before"
+ctl look 0 -90 >/dev/null
+ctl wait 2
 ctl use-item >/dev/null
 ctl wait 5
 line=$(info)
 echo "readout: $line"
-echo "$line" | grep -q "minecraft:iron_shovel" || fail "the off-hand shovel was not inserted: $line"
+[ "$line" = "toolbelt:belt size=2 slots=1/2 contents=[0:minecraft:iron_shovel(1)]" ] || fail "the air click (use_item) did not insert exactly the off-hand shovel: $line"
 off=$(ctl inventory | jq -r '.offhand.item // "none"')
 echo "offhand after: $off"
 [ "$off" != "minecraft:iron_shovel" ] || fail "the off-hand still holds the inserted shovel"
@@ -246,6 +258,123 @@ echo "readout after:  $after"
 ctl command "clear @s minecraft:stone" >/dev/null
 ctl wait 3
 
+say "control: a container-bearing bundle is refused (review-fix regression)"
+ctl command "clear @s" >/dev/null
+ctl command "item replace entity @s hotbar.0 with $BELT 1" >/dev/null
+ctl give minecraft:bundle 1 >/dev/null
+ctl wait 4
+select_belt
+before=$(info)
+echo "readout before: $before"
+[ "$before" = "toolbelt:belt size=2 slots=0/2 contents=[]" ] || fail "the fresh belt before the bundle control is not exactly empty: $before"
+ctl chat "/toolbelt put minecraft:bundle 1" >/dev/null
+ctl wait 4
+line=$(info)
+echo "readout: $line"
+[ "$line" = "$before" ] || fail "a bundle went into the belt (container-bearing refusal regressed): '$before' -> '$line'"
+[ "$(count_item minecraft:bundle)" = 1 ] || fail "the refused bundle left the inventory"
+
+say "both click paths: the chest click inserts (right_click_block) and does not open the chest"
+ctl command "execute in minecraft:the_end run setblock 2 64 0 minecraft:chest" >/dev/null
+ctl command "execute in minecraft:the_end run tp @s 0.5 64 0.5" >/dev/null
+ctl wait 4
+ctl command "clear @s" >/dev/null
+ctl wait 4
+ctl interact 2 64 0 west >/dev/null || fail "cannot right-click the chest block with an empty hand"
+ctl wait 5
+screen=$(ctl state | jq -r '.screen // ""')
+echo "screen after the empty-hand chest click: $screen"
+[ "$screen" = container ] || fail "differential failed: the chest did not open for an empty hand, so no-open below proves nothing"
+ctl close >/dev/null
+ctl wait 4
+ctl command "item replace entity @s hotbar.0 with $BELT 1" >/dev/null
+ctl command "item replace entity @s weapon.offhand with minecraft:iron_axe 1" >/dev/null
+ctl give minecraft:iron_pickaxe 1 >/dev/null
+ctl wait 4
+select_belt
+before=$(info)
+echo "readout before: $before"
+[ "$before" = "toolbelt:belt size=2 slots=0/2 contents=[]" ] || fail "the fresh belt before the block click is not exactly empty: $before"
+ctl interact 2 64 0 west >/dev/null || fail "cannot right-click the chest block with the belt"
+ctl wait 6
+line=$(info)
+echo "readout after block-click insert: $line"
+[ "$line" = "toolbelt:belt size=2 slots=1/2 contents=[0:minecraft:iron_axe(1)]" ] || fail "right_click_block did not insert exactly the off-hand axe: $line"
+off=$(ctl inventory | jq -r '.offhand.item // "none"')
+echo "offhand after block-click insert: $off"
+[ "$off" != "minecraft:iron_axe" ] || fail "the off-hand still holds the axe the block click should have inserted"
+screen=$(ctl state | jq -r '.screen // ""')
+echo "screen after block-click insert: $screen"
+[ "$screen" != container ] || fail "the chest opened on the belt's block click (right_click_block did not take the click)"
+ctl block 2 64 0 | grep -q "minecraft:chest" || fail "the chest block changed under the belt click: $(ctl block 2 64 0)"
+
+say "right_click_block opens the belt menu, and the open menu refreshes"
+ctl wait 4
+ctl interact 2 64 0 west >/dev/null || fail "cannot right-click the chest block to open the belt menu"
+ctl wait-for screen container --timeout 10 >/dev/null \
+    || fail "the belt menu did not open on the block click (screen=$(ctl state | jq -r '.screen // ""'))"
+menu=$(ctl menu)
+echo "$menu"
+[ "$(echo "$menu" | jq '[.slots[] | select(.slot == 300 and .stack.item == "minecraft:iron_axe")] | length')" = 1 ] \
+    || fail "the block-click menu does not show the axe in belt slot 300: $menu"
+line=$(info)
+echo "readout with menu open: $line"
+[ "$line" = "toolbelt:belt size=2 slots=1/2 contents=[0:minecraft:iron_axe(1)]" ] || fail "opening the belt menu changed the belt: $line"
+# Refresh: put the pickaxe into the belt while its menu is open; the next
+# server ticks must push the new contents into the open menu.
+ctl chat "/toolbelt put minecraft:iron_pickaxe 1" >/dev/null
+ctl wait 8
+screen=$(ctl state | jq -r '.screen // ""')
+echo "screen after the in-menu put: $screen"
+[ "$screen" = container ] || fail "the belt menu closed during the in-menu put, so no refresh could be observed"
+menu=$(ctl menu)
+echo "$menu"
+[ "$(echo "$menu" | jq '[.slots[] | select(.slot == 300 and .stack.item == "minecraft:iron_axe")] | length')" = 1 ] \
+    || fail "after the in-menu put the menu lost the axe: $menu"
+[ "$(echo "$menu" | jq '[.slots[] | select(.slot == 301 and .stack.item == "minecraft:iron_pickaxe")] | length')" = 1 ] \
+    || fail "the open belt menu did not refresh to show the newly put pickaxe in slot 301: $menu"
+line=$(info)
+echo "readout after in-menu put: $line"
+[ "$line" = "toolbelt:belt size=2 slots=2/2 contents=[0:minecraft:iron_axe(1),1:minecraft:iron_pickaxe(1)]" ] || fail "the in-menu put did not insert exactly the pickaxe: $line"
+ctl close >/dev/null
+ctl wait 4
+
+say "sneak extract through use_item (air), exact readout"
+before=$(info)
+echo "readout before: $before"
+[ "$before" = "toolbelt:belt size=2 slots=2/2 contents=[0:minecraft:iron_axe(1),1:minecraft:iron_pickaxe(1)]" ] || fail "the belt before the sneak extract is not the expected two tools: $before"
+ctl key shift down >/dev/null
+ctl wait 3
+[ "$(sneaking)" = true ] || fail "the player is not sneaking after 'key shift down'"
+ctl look 0 -90 >/dev/null
+ctl wait 2
+ctl use-item >/dev/null || fail "cannot sneak-use the belt in the air"
+ctl wait 6
+ctl key shift up >/dev/null
+ctl wait 3
+[ "$(sneaking)" = false ] || fail "the player is still sneaking after 'key shift up'"
+line=$(info)
+echo "readout after air sneak extract: $line"
+[ "$line" = "toolbelt:belt size=2 slots=1/2 contents=[1:minecraft:iron_pickaxe(1)]" ] || fail "the sneak extract (use_item) did not take exactly the first occupied slot: $line"
+[ "$(count_item minecraft:iron_axe)" = 1 ] || fail "the sneak-extracted axe did not reach the inventory"
+
+say "sneak extract through right_click_block (block), exact readout"
+ctl key shift down >/dev/null
+ctl wait 3
+[ "$(sneaking)" = true ] || fail "the player is not sneaking for the block sneak extract"
+ctl interact 2 64 0 west >/dev/null || fail "cannot sneak-right-click the chest block with the belt"
+ctl wait 6
+ctl key shift up >/dev/null
+ctl wait 3
+[ "$(sneaking)" = false ] || fail "the player is still sneaking after the block sneak extract"
+line=$(info)
+echo "readout after block sneak extract: $line"
+[ "$line" = "toolbelt:belt size=2 slots=0/2 contents=[]" ] || fail "the block sneak extract (right_click_block) did not empty the belt exactly: $line"
+[ "$(count_item minecraft:iron_pickaxe)" = 1 ] || fail "the block-extracted pickaxe did not reach the inventory"
+screen=$(ctl state | jq -r '.screen // ""')
+echo "screen after block sneak extract: $screen"
+[ "$screen" != container ] || fail "the chest opened on the sneak block click instead of the belt extracting"
+
 say "the carried recipes craft in a real crafting table"
 ctl command "clear @s" >/dev/null
 ctl command "execute in minecraft:the_end run setblock 5 64 5 minecraft:crafting_table" >/dev/null
@@ -280,4 +409,4 @@ if [ -n "$CONTROL_GAME" ]; then
     echo "  without the package: /toolbelt answered nothing"
 fi
 
-echo "PASS: the belt stores tools, refuses stackables, overflow and a container-bearing shulker box, shows them in its menu, gives one back on a click, takes an off-hand tool on a right-click, keeps a tool in the belt when the inventory cannot take it, its belt and pouch recipes craft in a table, and a pouch takes it from two to nine anvil slots at the jar's level costs"
+echo "PASS: the belt stores tools, refuses stackables, overflow and container-bearing shulker boxes and bundles, shows them in its menu, gives one back on a click, takes an off-hand tool on a right-click by both click paths (right_click_block insert without opening the chest, use_item in the air), opens and refreshes its menu from a block click, sneak-extracts exactly through both paths, keeps a tool in the belt when the inventory cannot take it, its belt and pouch recipes craft in a table, and a pouch takes it from two to nine anvil slots at the jar's level costs"

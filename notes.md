@@ -19,10 +19,11 @@ map, the helper mapping and every trap. `src/runtime.rs` **carries** the retired
 0.2.2 anvil-upgrade rules (see [`## Slice 2`](#slice-2--the-belt-upgrade-the-pouch-and-the-anvil-022));
 its pre-0.2.2 file was SHA-256
 `e6ed170244c7e46e112dfc406efe5abe9ef8efb259ef29be8674226706ceba78`.
-Version **0.2.2**; the retired submission was `toolbelt` 0.1.0 (PR **#573**,
+Version **0.2.3**; the retired submission was `toolbelt` 0.1.0 (PR **#573**,
 closed by the format purge). Pin: SDK nightly
-**`0a875da91dbb0fdcb7ba8c42c11341aa229af51a`** (2026-11-20) + horizon-mixins
-`e59da9094f0c2fdda6c627fe9eff22dec6a906f0` (repinned from `0b14f8a` in 0.2.2).
+**`11cd4438f756aa5ed1fb90802dfde0cf7a9e38be`** (2026-12-06) + horizon-mixins
+`e59da9094f0c2fdda6c627fe9eff22dec6a906f0` (0.2.3 recut from `0a875da`, which
+0.2.2 had repinned from `0b14f8a`; see the recut section below).
 
 Status: **slices 1 and 2 implemented and verified in-game** — the belt item, its
 two-to-nine-slot on-item storage, the insert/extract rules, a belt menu, the
@@ -516,15 +517,150 @@ Two harness facts this leg needed (they cost four probe runs):
   with `ctl screen`) carry `toolbelt:belt_size`, which is what the e2e asserts before
   taking it.
 
+## Recut to 11cd443 + launcher e2e click paths (0.2.3)
+
+Skills: superpowers/using-superpowers,writing-plans,test-driven-development,systematic-debugging,verification-before-completion; BeautifulRust/rust-best-practices
+
+The recorded first item of the next work after the SDK migration (see Gaps
+after the migration) was a launcher-built e2e of the delivered package
+including the two click paths (`right_click_block` then `use_item`), the menu
+refresh and the sneak extract. This slice recuts the package to the campaign
+pin `11cd443` and proves exactly that, in game, on the delivered bytes. No
+behaviour feature was added: `src/lib.rs` and `src/runtime.rs` are unchanged
+(runtime SHA-256 `5ae7bad62085…` before, after, and inside the package), and
+only the pin identity, the version, and the e2e harness changed.
+
+### Repin gate (logged first)
+
+Full census: `../_shared/evidence/toolbelt-recut-11cd443/gate-repin.txt`
+(a copy is in `recut-11cd443/` under this port's evidence). Slot status first:
+5/5 running and a waiting queue, **no toolbelt orphan lease to adopt**, and
+none was duplicated.
+
+- The delivered 0.2.2 pin is actually `0a875da91dbb…` (manifest and
+  `uses.json made_for`); the brief's `0b14f8a` label is the predecessor SDK
+  dir that 0.2.0/0.2.1 were built against. The census therefore covers both
+  old surfaces against `11cd4438f756…` (749 hooks → 819, additive).
+- Variant-inclusive census of the 331 `uses.json` entries against the
+  `11cd443` surface: **330 same hash, 0 changed, 1 assoc projection**.
+  The one assoc id (`Component::Value`) is a projection of
+  `trait:item::item_stack::Component`, whose hash `f8ba799e…` is identical at
+  both pins with the `Value` associated type present. Compile at the new pin
+  (below) is the deciding check and it passed.
+- Hooks used, all present at `11cd443` with the same ids: `register`,
+  `anvil_update` (both sides, cancellable), `right_click_block` (both,
+  cancellable), `component_types`, `server_tick`, `menu_clicked`,
+  `menu_closed`, `register_commands`, `run_mod_command`, and the belt part's
+  `ItemPart::use_item` (both, replace). The `ItemPart` trait diff old to new
+  is only the additive `get_equip_sound` method. `Command::op` is unchanged.
+- Launcher-e2e click surfaces per part (pin `docs/horizon-ctl-commands.md`):
+  the block path is `ctl interact X Y Z [FACE]` exercising
+  `right_click_block`; the air path is `ctl use-item` exercising
+  `ItemPart::use_item`; sneak is a held `ctl key shift down` parsed back
+  from `ctl state` (`.player.sneaking`), because `interact --sneak` alone
+  does not hold secondary-use at hook time in other ports' measured runs.
+  Nothing was absent, so there is no `blocked(symbol)` part.
+- `repin-port.sh toolbelt --bump patch` dry-run diff was pin plus version
+  only (mixins unchanged); `--apply` then bumped `Cargo.toml` to match.
+
+### What the in-game leg now proves (all on the recut bytes)
+
+New legs in `tools/e2e.sh`, each with an exact `/toolbelt info` readout
+before and after (the readout text is unchanged by the recut):
+
+- **Bundle refusal** (container-bearing regression from the review-fix
+  slice, beside the existing shulker-box leg): a fresh belt stays exactly
+  `toolbelt:belt size=2 slots=0/2 contents=[]` after
+  `/toolbelt put minecraft:bundle 1`, and the bundle stays in the inventory.
+- **`right_click_block` insert**: a chest at (2,64,0) is clicked with the
+  belt in hand and an iron axe in the off hand. The readout becomes exactly
+  `toolbelt:belt size=2 slots=1/2 contents=[0:minecraft:iron_axe(1)]`, the
+  off hand empties, the screen stays `playing` (the chest does not open),
+  and the block is still `minecraft:chest`. Differential: the same click
+  with an empty hand opens the chest (`screen` reads `container`), so the
+  no-open assertion can fail.
+- **`right_click_block` menu-open and menu refresh**: clicking the chest
+  again (empty off hand) opens the belt menu (slot 300 shows the axe).
+  While it is open, `/toolbelt put minecraft:iron_pickaxe 1` lands and the
+  open menu refreshes parsed: slot 301 shows the pickaxe, slot 300 still
+  shows the axe, the screen stays `container`, and the readout is exactly
+  `toolbelt:belt size=2 slots=2/2 contents=[0:minecraft:iron_axe(1),1:minecraft:iron_pickaxe(1)]`.
+- **Sneak extract through `use_item`** (air, aimed up): with shift held
+  (parsed `sneaking=true`, released after and parsed `false`), the readout
+  goes from the two-tool string above to exactly
+  `toolbelt:belt size=2 slots=1/2 contents=[1:minecraft:iron_pickaxe(1)]`
+  and the axe is back in the inventory.
+- **Sneak extract through `right_click_block`** (block): shift held across
+  the chest click empties the belt to exactly
+  `toolbelt:belt size=2 slots=0/2 contents=[]`, the pickaxe reaches the
+  inventory, and no chest opens.
+- The existing `use_item` off-hand leg was strengthened to the same exact
+  before/after readouts. All prior legs stay green in the same run: help
+  (5 usages), put/take, stone and capacity refusals, menu click-to-take,
+  full-inventory extraction safety, `craft_check.py` (both recipes craft,
+  ingredients consumed, iron-less control empty) and `anvil_check.py`
+  (2 to 9 slots at the jar's seven level costs, leather and nine-slot
+  controls), plus the `CONTROL_GAME` leg (no belt, no command without the
+  package).
+
+Red-first record, honestly: the first strengthened run failed in the new
+harness itself (`ctl select 0` is not a slot — selections are 1-based — and
+`set -e` stopped the leg before any product assertion; `red1-launcher.log`).
+After that harness fix, a second run failed only at anvil step 5 to 6 on
+taking the result out (level and pouch counts raced under machine load,
+while the result, cost and result components for that step had already
+asserted correctly; `red2-launcher.log`). The rerun is green end to end.
+Neither red run implicated the recut product code, and no product code was
+changed for either.
+
+### 0.2.3 ladder (evidence in `recut-11cd443/`)
+
+Forwarded first (`BUILD_LOCAL` unset) per step; a scoped-local step was used
+only where the forwarded attempt for that exact step is logged failing:
+
+| Step | Route | Result |
+|---|---|---|
+| build x1 | forwarded | BUILD_EXIT:0, 48,360 B |
+| unit | forwarded | 20 passed, TEST_EXIT:0 |
+| clippy | forwarded | CLIPPY_EXIT:0, 0 warnings |
+| fmt | forwarded | FMT_EXIT:0 |
+| build x2 | forwarded | BUILD_EXIT:0, byte-identical |
+| check | forwarded (HORIZON_SDK_BASE channel) | CHECK_EXIT:0, 0.2.3 native-1/11cd443/e59da90 |
+| fits | forwarded failed exit 2 (signature mismatch on the remote download) → **scoped-local fits only** | `11cd443  made for`, FITS_EXIT:0 |
+| verify-sdk-package | local script | 1/1 verified, VERIFY_EXIT:0 |
+| launcher build | forwarded failed exit 127 (relative path) then exit 10 (remote lacks ALSA/udev dev files) → **scoped-local build only** | `native-11cd443-e4260a52c026`, toolbelt 0.2.3 compiled |
+| e2e default | forwarded failed exit 127 then exit 1 (no CTL/GAME on the remote; legs are `--offscreen`) → **scoped-local e2e only** | PASS + EXIT:0 (`e2e-launcher-11cd443.log`) |
+| e2e SELFTEST | scoped-local (same e2e step) | FAIL + EXIT:1 (`e2e-selftest-11cd443.log`) |
+
+The package: **48,360 B**, SHA-256
+`d4439eb1265c94d4a50bf31b4b6faf7fe523cf31127e876c68bc41f85b46d6e0`, **35
+entries**, no packed `Cargo.lock`, `uses.json` 333 entries with
+`made_for 11cd4438f756aa5ed1fb90802dfde0cf7a9e38be`. It supersedes 0.2.2
+(48,303 B, SHA-256 `1eb8060368a9f676606d19672b42367aae220502ea62c81e8209f32ac89aa20b`
+at retired pin `0a875da`). Held, not published by this slice: the
+orchestrator appends the Update record.
+
+Changelog 0.2.3 for the publisher (verbatim):
+
+"Recut to Horizon 11cd443 (mixins unchanged) and bumped to 0.2.3; no
+behaviour change in the shipped code. The launcher-built in-game leg now
+also proves the two click paths on the delivered bytes: a block click
+inserts the off-hand tool without opening the chest, a block click opens
+the belt menu and the open menu refreshes after a put, and a sneak extract
+lands exactly through both the air and the block paths. A bundle is refused
+like a shulker box. All prior legs (commands, refusals, menu click,
+crafting recipes, anvil upgrade chain 2 to 9) re-proved green at the new
+pin with exact readouts."
+
 ## Coverage — every family in the jar
 
 | Family (jar) | State | Where |
 |---|---|---|
 | `toolbelt:belt` item, `belt_size` 2..9 + contents components | tested | `e2e-launcher-0.2.2.log` (readout size/slots/contents legs) |
-| insert rule (only non-stackables, no belt/bundle/container) | tested | stone and shulker-box legs; `runtime.rs` unit tests |
+| insert rule (only non-stackables, no belt/bundle/container) | tested | stone, shulker-box and bundle legs; `runtime.rs` unit tests |
 | capacity/merge/extract + full-inventory safety | tested | capacity leg, "extraction that does not fit" leg |
-| belt menu (list + click-to-take) | tested | menu leg |
-| off-hand right-click insert, sneak extract, click-to-open | tested | off-hand leg (sneak extract is the same `clicked` path, unit-tested) |
+| belt menu (list + click-to-take + refresh while open) | tested | menu leg; block-click open and in-menu put refresh at 0.2.3 |
+| off-hand right-click insert (`use_item`), block-click insert (`right_click_block`), sneak extract (both paths), click-to-open | tested | air leg and 0.2.3 click-path legs in `e2e-launcher-11cd443.log`, exact readouts; empty-hand chest differential |
 | `/toolbelt put take info menu help` | tested | help (5 usages), put/take/info/menu legs |
 | belt recipe (shaped) | tested | `craft_check.py` |
 | `toolbelt:pouch` item + recipe | tested | `craft_check.py` |
@@ -656,8 +792,8 @@ instead of inserting one."*
 
 ## Files
 
-- `horizon-mod.toml` — the only manifest: `id = "toolbelt"`, `version = "0.2.2"`,
-  `api = "0.2"`, `side = "both"`, `[native]` pinned to `0a875da` / `e59da90`.
+- `horizon-mod.toml` — the only manifest: `id = "toolbelt"`, `version = "0.2.3"`,
+  `api = "0.2"`, `side = "both"`, `[native]` pinned to `11cd443` / `e59da90`.
 - `Cargo.toml` — one crate; the only dependency is `horizon-mod-api` from
   `.horizon/sdk/`.
 - `src/lib.rs` — the one `#[mod_api::horizon_mod] impl Hooks` (11 hooks, `anvil_update`
@@ -669,8 +805,9 @@ instead of inserting one."*
 - `LICENSE`, `LICENSE-NOTICE.md`, `README.md` — inside the package.
 - `tools/e2e.sh`, `tools/craft_check.py`, `tools/anvil_check.py` — the in-game
   scenario and its two recipe/menu drivers (they need a launcher-built game).
-- `toolbelt.hmod` — the delivered package, **48,303 B**, SHA-256
-  `1eb8060368a9f676606d19672b42367aae220502ea62c81e8209f32ac89aa20b`, 35 entries.
+- `toolbelt.hmod` — the delivered package, **48,360 B**, SHA-256
+  `d4439eb1265c94d4a50bf31b4b6faf7fe523cf31127e876c68bc41f85b46d6e0`, 35 entries
+  (0.2.3 at `11cd443`; supersedes the 0.2.2 line above in the recut section).
 - `FINDINGS.md`, `VALIDATION.md`, this file.
 - Evidence: `../_shared/evidence/toolbelt/` (`sdk-*.log`, `sdk-uses.json`,
   `sdk-sha256.txt`, `upgrade-test-red.log`, `sdk-fresh-clone.md` for determinism and
@@ -702,3 +839,23 @@ build unbounded belt-box-belt nesting.
   `check` and `fits --build 0b14f8a` exit 0.
 
 Skills: superpowers/using-superpowers, brainstorming, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices, rust-port, rust-review
+
+## Next slice
+
+Re-gate the radial key menu row at `11cd443` before anything else: the
+coverage row reads "radial menu + `key.toolbelt.*` — blocked(no
+client→server action helper at this pin)". The recut census already shows
+the pin gained client→server surfaces since the old pin (payload hosts and
+related handles in the additive delta), so the next slice starts with a
+logged gate grep of the `11cd443` SDK surface for a stamped client→server
+action/packet helper a keybind can trigger (and for `ItemPart` tooltip as
+the smaller fallback family if the gate still fails). If a helper exists,
+the in-game assertion is: with the belt held and a tool inside, the swap
+key gesture parsed from `ctl` inventory/readout moves that exact stack
+between hand and belt slot 0 (readout before and after exact), a plain item
+in hand swaps nothing, and `SELFTEST` inverts both. If the gate still
+fails, report `blocked(<symbol>)` with the grep evidence and take the
+tooltip row instead: `ItemPart::tooltip` exists at this pin, proved by an
+offscreen screenshot read-opened showing `text.toolbelt.tooltip` lines on
+the belt and none on a plain tool, with the pixel differential inverted
+under SELFTEST.
