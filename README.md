@@ -14,15 +14,18 @@ the native code that stores tools in it.
   it opens the belt menu, whose slots give a stack back on a click.
 - The default rule is upstream's `ConfigData.isItemStackAllowed`: no bundles, no
   belts, and only non-stackable items.
-- `/toolbelt put <item> [count]`, `take <slot> [count]`, `info`, `menu`, `help`
-  (game-master level) drive the same storage from the keyboard.
+- The **swap key** (`R` by default, rebindable) trades the main-hand stack
+  with belt slot 0 — the slot-0 minimum of upstream's radial swap; a stack the
+  belt refuses swaps nothing.
+- `/toolbelt put <item> [count]`, `take <slot> [count]`, `info`, `menu`, `swap`,
+  `help` drive the same storage from the keyboard.
 - `toolbelt:pouch` — the belt pouch, crafted from string, leather and a gold
   ingot, and the belt's upgrade material: a belt in an anvil's left slot with a
   pouch on the right grows by one slot, from two to nine, for the original's
   level costs (3, 5, 8, 12, 15, 20 and 30 levels), keeping everything the belt
   holds.
 
-Not ported yet: the radial key menu and its keybinds, wearing the belt
+Not ported yet: the full radial key menu (the swap key covers slot 0 only), wearing the belt
 (Curios or the mod's own slot), the sewing-kit upgrades, the dye tint and the
 server config (whitelist/blacklist), the custom menu background and the player
 layer renderer. `notes.md` has the full gap list.

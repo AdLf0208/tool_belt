@@ -26,10 +26,15 @@
 #      chest (the chest does not open; with an empty hand the same click does),
 #      `right_click_block` menu-open and the open menu refreshing after a
 #      `/toolbelt put` while it is open, a sneak extract through `use_item`
-#      (air) and one through `right_click_block` (block) — every readout exact.
+#      (air) and one through `right_click_block` (block) — every readout exact;
+#  13. the swap key (`ctl key r tap`, the registered `key.toolbelt.open`
+#     bind) trades the held stack with belt slot 0 in both directions, exact
+#      readout and parsed held stack each way; a plain stackable in hand
+#      swaps nothing. SELFTEST=1 inverts here (after every prior leg).
 #
-# SELFTEST=1 asserts the impossible (the refused stone is in the belt), which
-# must fail: it proves the storage assertions are not vacuous.
+# SELFTEST=1 asserts the impossible (the plain stone swapped into belt slot
+# 0), which must fail at the swap-key leg: it proves the assertions are not
+# vacuous.
 set -euo pipefail
 trap 'echo "FAILED at line $LINENO: $BASH_COMMAND" >&2' ERR
 
@@ -129,12 +134,12 @@ echo "readout: $line"
 echo "$line" | grep -q "size=2" || fail "a new belt is not size 2: $line"
 [ "$(belt_slots)" = 0 ] || fail "a new belt is not empty: $line"
 
-say "/toolbelt help lists its five usages"
+say "/toolbelt help lists its six usages"
 ctl chat "/toolbelt help" >/dev/null
 ctl wait 4
 help_lines=$(ctl messages 8 | jq -r '.chat[]' | grep -c '^/toolbelt ' || true)
 echo "help lists: $help_lines usages"
-[ "$help_lines" = 5 ] || fail "/toolbelt help did not list five usages (got $help_lines)"
+[ "$help_lines" = 6 ] || fail "/toolbelt help did not list six usages (got $help_lines)"
 
 say "put and take a tool"
 ctl chat "/toolbelt put minecraft:iron_pickaxe 1" >/dev/null
@@ -233,11 +238,8 @@ echo "$line" | grep -q "minecraft:shulker_box" && fail "a shulker box went into 
 [ "$(count_item minecraft:shulker_box)" = 1 ] || fail "the refused shulker box left the inventory"
 [ "$before" = "$line" ] || fail "the refused shulker box changed the belt: '$before' -> '$line'"
 
-if [ "$SELFTEST" = 1 ]; then
-    say "SELFTEST: the refused stone must be in the belt (it is not)"
-    info | grep -q "minecraft:stone" \
-        || fail "SELFTEST: the no-stackable control did not put the stone in the belt (the check is alive)"
-fi
+# SELFTEST=1 inverts in the swap-key leg below, after every prior leg has
+# run green in the same run (see the end of that leg).
 
 say "an extraction that does not fit keeps the tool in the belt"
 # Fill every inventory slot and the off hand, then ask for a belt slot back. The
@@ -375,6 +377,78 @@ screen=$(ctl state | jq -r '.screen // ""')
 echo "screen after block sneak extract: $screen"
 [ "$screen" != container ] || fail "the chest opened on the sneak block click instead of the belt extracting"
 
+say "swap key: ctl key r trades the held stack with belt slot 0, both directions exact"
+ctl command "clear @s" >/dev/null
+ctl command "item replace entity @s hotbar.0 with $BELT 1" >/dev/null
+ctl give minecraft:iron_axe 1 >/dev/null
+ctl wait 4
+select_belt
+ctl chat "/toolbelt put minecraft:iron_axe 1" >/dev/null
+ctl wait 4
+before=$(info)
+echo "readout before the swap gesture: $before"
+[ "$before" = "toolbelt:belt size=2 slots=1/2 contents=[0:minecraft:iron_axe(1)]" ] || fail "the belt before the swap gesture does not hold exactly the axe in slot 0: $before"
+ctl give minecraft:iron_pickaxe 1 >/dev/null
+ctl wait 4
+ctl select minecraft:iron_pickaxe >/dev/null
+ctl wait 3
+held_now=$(ctl inventory | jq -r '.held.item // empty')
+echo "held before the swap gesture: $held_now"
+[ "$held_now" = "minecraft:iron_pickaxe" ] || fail "the pickaxe is not held before the swap gesture: $held_now"
+ctl key r tap >/dev/null || fail "ctl key r tap was refused"
+ctl wait 6
+held_now=$(ctl inventory | jq -r '.held.item // empty')
+echo "held after the swap gesture: $held_now"
+[ "$held_now" = "minecraft:iron_axe" ] || fail "the swap key did not trade the held pickaxe for belt slot 0's axe: $held_now"
+select_belt
+line=$(info)
+echo "readout after the swap gesture: $line"
+[ "$line" = "toolbelt:belt size=2 slots=1/2 contents=[0:minecraft:iron_pickaxe(1)]" ] || fail "the swap key did not put exactly the held pickaxe in belt slot 0: $line"
+[ "$(count_item minecraft:iron_pickaxe)" = 0 ] || fail "the swapped-in pickaxe is still counted in the inventory"
+ctl select minecraft:iron_axe >/dev/null
+ctl wait 3
+held_now=$(ctl inventory | jq -r '.held.item // empty')
+echo "held before the reverse swap gesture: $held_now"
+[ "$held_now" = "minecraft:iron_axe" ] || fail "the axe is not held before the reverse swap gesture: $held_now"
+ctl key r tap >/dev/null || fail "ctl key r tap (reverse) was refused"
+ctl wait 6
+held_now=$(ctl inventory | jq -r '.held.item // empty')
+echo "held after the reverse swap gesture: $held_now"
+[ "$held_now" = "minecraft:iron_pickaxe" ] || fail "the reverse swap did not trade the held axe back for belt slot 0's pickaxe: $held_now"
+select_belt
+line=$(info)
+echo "readout after the reverse swap: $line"
+[ "$line" = "toolbelt:belt size=2 slots=1/2 contents=[0:minecraft:iron_axe(1)]" ] || fail "the reverse swap did not restore exactly the axe in belt slot 0: $line"
+
+say "swap key control: a plain stackable in hand swaps nothing"
+select_belt
+before=$(info)
+echo "readout before the plain-stack swap gesture: $before"
+[ "$before" = "toolbelt:belt size=2 slots=1/2 contents=[0:minecraft:iron_axe(1)]" ] || fail "the belt before the plain-stack control is not exactly the axe in slot 0: $before"
+ctl give minecraft:stone 64 >/dev/null
+ctl wait 4
+ctl select minecraft:stone >/dev/null
+ctl wait 3
+held_now=$(ctl inventory | jq -r '.held.item // empty')
+echo "held before the plain-stack swap gesture: $held_now"
+[ "$held_now" = "minecraft:stone" ] || fail "the stone is not held before the plain-stack swap gesture: $held_now"
+ctl key r tap >/dev/null || fail "ctl key r tap (plain-stack control) was refused"
+ctl wait 6
+held_now=$(ctl inventory | jq -r '.held.item // empty')
+echo "held after the plain-stack swap gesture: $held_now"
+[ "$held_now" = "minecraft:stone" ] || fail "the plain stone swapped out of the hand against belt slot 0: $held_now"
+select_belt
+line=$(info)
+echo "readout after the plain-stack swap gesture: $line"
+[ "$line" = "$before" ] || fail "the plain stone changed the belt: '$before' -> '$line'"
+[ "$(count_item minecraft:stone)" = 64 ] || fail "the plain stone left the inventory on the swap gesture"
+
+if [ "$SELFTEST" = 1 ]; then
+    say "SELFTEST: the plain stone must be in belt slot 0 (it is not)"
+    echo "$line" | grep -q "0:minecraft:stone" \
+        || fail "SELFTEST: the plain-stackable differential did not swap the stone into belt slot 0 (the check is alive)"
+fi
+
 say "the carried recipes craft in a real crafting table"
 ctl command "clear @s" >/dev/null
 ctl command "execute in minecraft:the_end run setblock 5 64 5 minecraft:crafting_table" >/dev/null
@@ -409,4 +483,4 @@ if [ -n "$CONTROL_GAME" ]; then
     echo "  without the package: /toolbelt answered nothing"
 fi
 
-echo "PASS: the belt stores tools, refuses stackables, overflow and container-bearing shulker boxes and bundles, shows them in its menu, gives one back on a click, takes an off-hand tool on a right-click by both click paths (right_click_block insert without opening the chest, use_item in the air), opens and refreshes its menu from a block click, sneak-extracts exactly through both paths, keeps a tool in the belt when the inventory cannot take it, its belt and pouch recipes craft in a table, and a pouch takes it from two to nine anvil slots at the jar's level costs"
+echo "PASS: the belt stores tools, refuses stackables, overflow and container-bearing shulker boxes and bundles, shows them in its menu, gives one back on a click, takes an off-hand tool on a right-click by both click paths (right_click_block insert without opening the chest, use_item in the air), opens and refreshes its menu from a block click, sneak-extracts exactly through both paths, trades the held stack with belt slot 0 on the swap key in both directions while a plain stack swaps nothing, keeps a tool in the belt when the inventory cannot take it, its belt and pouch recipes craft in a table, and a pouch takes it from two to nine anvil slots at the jar's level costs"

@@ -16,17 +16,18 @@ use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use mod_api::{
-    self, AnvilUpdateEvent, Command, CommandArgumentValue, CommandInvocation, CommandSource,
-    Component, ComponentTypesEvent, ENTITY_ITEMS, Flow, Hand, Hooks, HostSide, HostTransaction,
-    InteractionResult, ItemPart, ItemPlace, ItemResource, ItemStack, MenuClickedEvent,
-    MenuClosedEvent, MenuReplace, PlayerRef, RegisterCommandsEvent, Registrar, RegistrationContext,
-    RightClickBlockEvent, RunModCommandEvent, ServerHost, ServerTickEvent, ServerTickPhase, Tag,
-    Text, UseItemEvent,
+    self, AnvilUpdateEvent, ClientHost, Command, CommandArgumentValue, CommandInvocation,
+    CommandSource, Component, ComponentTypesEvent, ENTITY_ITEMS, Flow, Hand, Hooks, HostSide,
+    HostTransaction, InputKeyEvent, InteractionResult, ItemPart, ItemPlace, ItemResource,
+    ItemStack, KeyAction, KeyRegistration, MenuClickedEvent, MenuClosedEvent, MenuReplace,
+    PlayerRef, RegisterCommandsEvent, Registrar, RegistrationContext, RightClickBlockEvent,
+    RunModCommandEvent, ServerHost, ServerTickEvent, ServerTickPhase, Tag, Text, UseItemEvent,
 };
 
 use crate::runtime::{
-    BELT_ITEM, BUNDLE_ITEM, BeltStack, DEFAULT_SIZE, Insertion, POUCH_ITEM, Policy, allows,
-    clamp_size, find_insertion, is_upgrade_material, slot_count, upgrade_cost, upgraded_size,
+    BELT_ITEM, BUNDLE_ITEM, BeltStack, DEFAULT_SIZE, Insertion, POUCH_ITEM, Policy,
+    SWAP_COMMAND, SWAP_KEY_DEFAULT, SWAP_KEY_ID, SwapDecision, allows, clamp_size, find_insertion,
+    is_upgrade_material, slot_count, swap_decision, swap_presses, upgrade_cost, upgraded_size,
 };
 
 /// The two custom component ids, registered before content loads.
@@ -58,11 +59,12 @@ const OFF_HAND_ITEM: usize = 40;
 const ROOT: &str = "toolbelt";
 const TAKE_DEFAULT: u32 = 64;
 
-const HELP: [&str; 5] = [
+const HELP: [&str; 6] = [
     "/toolbelt put <item> <count>   insert from your inventory",
     "/toolbelt take <slot> <count>  move a belt slot to your inventory",
     "/toolbelt info                 size and contents of the held belt",
     "/toolbelt menu                 open the held belt's menu",
+    "/toolbelt swap                 swap the held stack with belt slot 0",
     "/toolbelt help                 this text",
 ];
 
@@ -225,6 +227,34 @@ impl Hooks for Mod {
         // The pouch is the anvil's upgrade material: plain content this package
         // carries, so its key is requested here and validated with the belt's.
         registrar.item_key(POUCH_ITEM);
+        // Upstream's swap key (`key.toolbelt.open`, "Swap Tool", default R):
+        // a press sends `/toolbelt swap` as the player's own chat (see
+        // `input_key`), the client->server action route proven at this pin
+        // by utilityvest and ironjetpacks.
+        registrar.register_key_mapping(
+            KeyRegistration::new(SWAP_KEY_ID, SWAP_KEY_DEFAULT)
+                .label("key.toolbelt.open")
+                .category("key.toolbelt.category"),
+        );
+    }
+
+    /// A press of the registered swap keybind, read back from the player's
+    /// saved binding (or the declared default), sends `/toolbelt swap` as
+    /// this player's own chat while playing, so the server runs the slot-0
+    /// swap acting-player-scoped. The key itself never mutates game state.
+    fn input_key(&self, host: &mut dyn ClientHost, event: &mut InputKeyEvent<'_>) {
+        if !host.playing() {
+            return;
+        }
+        let bound = host.mod_key(ROOT, SWAP_KEY_ID).map(|(key, _mods)| key);
+        if swap_presses(
+            bound.as_deref(),
+            event.key,
+            event.layout_key,
+            event.action == KeyAction::Press,
+        ) {
+            let _ = host.send_chat(SWAP_COMMAND);
+        }
     }
 
     /// A belt in an anvil's left slot with a pouch in the right one becomes a
@@ -370,6 +400,10 @@ impl Hooks for Mod {
         ] {
             event.commands.push(Command::op(&usage, 2));
         }
+        // The swap key's target: every player may trade their held stack with
+        // belt slot 0, so this one usage sits at permission level 0 - the
+        // key path sends it as the player's own chat.
+        event.commands.push(Command::op(&format!("{ROOT} swap"), 0));
     }
 
     /// Runs a `/toolbelt` usage for the player who typed it. The dispatcher has
@@ -403,6 +437,7 @@ impl Hooks for Mod {
             }
             Action::Put { item, count } => vec![put(host, player, &item, count)],
             Action::Take { slot, count } => vec![take(host, player, slot, count)],
+            Action::Swap => vec![swap_with_held(host, player)],
         };
         for line in lines {
             let _ = player.tell(host, Text::literal(line));
@@ -986,6 +1021,7 @@ enum Action {
     Menu,
     Put { item: String, count: u32 },
     Take { slot: usize, count: u32 },
+    Swap,
 }
 
 /// The item argument of a `/toolbelt` usage, from the dispatcher's parsed value.
@@ -1013,6 +1049,7 @@ fn action_of(invocation: &CommandInvocation, host: &dyn mod_api::Host) -> Option
     match invocation.literals.get(1).map(String::as_str) {
         Some("info") => Some(Action::Info),
         Some("menu") => Some(Action::Menu),
+        Some("swap") => Some(Action::Swap),
         Some("help") | None => Some(Action::Help),
         Some("put") => {
             let item = item_argument!(invocation.argument("item")?)?
@@ -1168,6 +1205,81 @@ fn take(host: &mut dyn ServerHost, player: PlayerRef, slot: usize, count: u32) -
         return "The belt could not be saved; nothing was moved.".to_owned();
     }
     format!("Took {placed} {item} from slot {slot}.")
+}
+
+/// `/toolbelt swap` (the swap keybind's target): the main-hand stack and belt
+/// slot 0 trade places. The belt is found in the main inventory - a belt in
+/// the main hand is the selected slot itself, so it cannot be the swap's
+/// other side. The belt write lands first; a refused hand write restores the
+/// belt, so the two stacks are never duplicated or lost.
+fn swap_with_held(host: &mut dyn ServerHost, player: PlayerRef) -> String {
+    let held_slot = held_slot(host, player);
+    let Some((belt_index, belt)) = player
+        .inventory_slots(&*host)
+        .unwrap_or_default()
+        .into_iter()
+        .find(|(slot, stack)| {
+            *slot as usize != held_slot && place_of(*slot).is_some() && is_belt(&*host, stack)
+        })
+    else {
+        return "No belt in your inventory to swap with.".to_owned();
+    };
+    let Some(belt_place) = place_of(belt_index) else {
+        return "No belt in your inventory to swap with.".to_owned();
+    };
+    let held = hand_item(host, player, Hand::Main).filter(|stack| stack.count() > 0);
+    let size = belt_size(&belt);
+    let mut slots = read_slots(&*host, &belt, size);
+    let stored = slots.first().cloned().flatten();
+    let held_desc = held.as_ref().map(|stack| describe(host, stack));
+    let stored_desc = stored.as_ref().map(|stack| describe(host, stack));
+    match swap_decision(held_desc.as_ref(), stored_desc.as_ref()) {
+        SwapDecision::HeldRefused => {
+            let item = held
+                .as_ref()
+                .map_or_else(|| BELT_ITEM.to_owned(), |s| s.item().id(&*host));
+            if item == BELT_ITEM {
+                "Move the belt off your main hand to swap with it.".to_owned()
+            } else {
+                format!("The belt does not take {item}.")
+            }
+        }
+        SwapDecision::Nothing => {
+            "Belt slot 0 is empty and your hand is empty; nothing to swap.".to_owned()
+        }
+        SwapDecision::Exchange => {
+            let place = ItemPlace::PlayerSlot {
+                player: player.uuid(),
+                slot: belt_place,
+            };
+            if let Some(first) = slots.first_mut() {
+                *first = held.clone();
+            }
+            let Some(built) = with_contents(&*host, &belt, size, &slots) else {
+                return "The belt could not be saved; nothing was moved.".to_owned();
+            };
+            if !write_at(host, &place, built) {
+                return "The belt could not be saved; nothing was moved.".to_owned();
+            }
+            if !set_hand(host, player, Hand::Main, stored.clone()) {
+                // The hand refused slot 0's stack: put the belt back as it was.
+                let _ = write_at(host, &place, belt);
+                return "The belt could not be saved; nothing was moved.".to_owned();
+            }
+            match (&held, &stored) {
+                (Some(held), Some(stored)) => format!(
+                    "Swapped {} with {} in belt slot 0.",
+                    held.item().id(&*host),
+                    stored.item().id(&*host)
+                ),
+                (Some(held), None) => format!("Put {} into belt slot 0.", held.item().id(&*host)),
+                (None, Some(stored)) => {
+                    format!("Took {} from belt slot 0.", stored.item().id(&*host))
+                }
+                (None, None) => "Nothing to swap.".to_owned(),
+            }
+        }
+    }
 }
 
 #[cfg(test)]

@@ -19,17 +19,20 @@ map, the helper mapping and every trap. `src/runtime.rs` **carries** the retired
 0.2.2 anvil-upgrade rules (see [`## Slice 2`](#slice-2--the-belt-upgrade-the-pouch-and-the-anvil-022));
 its pre-0.2.2 file was SHA-256
 `e6ed170244c7e46e112dfc406efe5abe9ef8efb259ef29be8674226706ceba78`.
-Version **0.2.3**; the retired submission was `toolbelt` 0.1.0 (PR **#573**,
+Version **0.2.4**; the retired submission was `toolbelt` 0.1.0 (PR **#573**,
 closed by the format purge). Pin: SDK nightly
 **`11cd4438f756aa5ed1fb90802dfde0cf7a9e38be`** (2026-12-06) + horizon-mixins
 `e59da9094f0c2fdda6c627fe9eff22dec6a906f0` (0.2.3 recut from `0a875da`, which
-0.2.2 had repinned from `0b14f8a`; see the recut section below).
+0.2.2 had repinned from `0b14f8a`; see the recut section below. 0.2.4 adds the
+slot-0 swap key; see the radialtooltip section below).
 
 Status: **slices 1 and 2 implemented and verified in-game** — the belt item, its
 two-to-nine-slot on-item storage, the insert/extract rules, a belt menu, the
 click interactions, the pouch item with both carried recipes, and the anvil
-upgrade from two to nine slots. The radial key menu, wearing/Curios, the
-sewing-kit upgrades and the server config are deferred (see Gaps).
+upgrade from two to nine slots. The swap key (slot-0 minimum of upstream's
+radial swap) is implemented and verified in-game. The full radial key menu,
+wearing/Curios, the sewing-kit upgrades and the server config are deferred
+(see Gaps).
 
 ## Approach (from the pin's `docs/modpacks.md`)
 
@@ -101,15 +104,18 @@ sewing-kit upgrades and the server config are deferred (see Gaps).
 | `server_tick` | `Hooks::server_tick` | end of a running tick: open queued menus, refresh open ones, age the click guard |
 | `menu_clicked` | `Hooks::menu_clicked` | a belt-slot click moves that stack to the player |
 | `menu_closed` | `Hooks::menu_closed` | forget the menu state |
-| `register_commands` | `Hooks::register_commands` | `toolbelt put|take|info|menu|help` |
+| `register_commands` | `Hooks::register_commands` | `toolbelt put|take|info|menu|help` (level 2) and `swap` (level 0) |
 | `run_mod_command` | `Hooks::run_mod_command` | runs them with typed arguments |
+| `input_key` | `Hooks::input_key` | a press of the registered swap keybind sends `/toolbelt swap` as the player's own chat (0.2.4) |
 
 Helpers used: `MenusServerHost::{open_menu, menu_set_items, close_menu}`,
 `ItemStack::{get, set, to_nbt, from_nbt}`, `EntityRef::capability` with
 `ENTITY_ITEMS`, `ItemPlace::{PlayerSlot::extract, edit}`, `LivingRef::{hand_item,
 set_hand_item}`, `PlayersHost::player`, `PlayerRef::{inventory_slots,
 selected_slot, is_secondary_use_active, tell}`, `ItemsHost::{item_key,
-max_stack_size}`, `ItemsRegistrar::item_key`, `HostTransaction::transaction`.
+max_stack_size}`, `ItemsRegistrar::item_key`, `HostTransaction::transaction`,
+and (0.2.4) `KeyMappingsRegistrar::register_key_mapping`,
+`ClientInputClientHost::{mod_key, playing}`, `NetworkClientHost::send_chat`.
 No pending hook or helper is named.
 
 ## Slice boundary (what this port is)
@@ -119,17 +125,18 @@ rules (including merging and the capacity limit), the belt menu listing the
 contents with a click-to-take, the off-hand right-click insert, the sneak
 extract, the `/toolbelt` command, and the carried belt content (22 files).
 
-**Out (gaps, next slices):** the client radial menu and its keybinds
-(`key.toolbelt.open`/`swap`/`slot`/`cycle.*`) — the pin's `key_mapping*` hooks
-are client notifications and there is no stamped client→server packet path for
-the swap; the packet set and `BeltFinder`; wearing the belt (Curios and the
-mod's own belt slot); the `IItemInBelt` per-item tick (`ItemPart::inventory_tick`
-is the pin's shape for it); anvil/sewing upgrades; the pouch item and the dyed
-belt; the custom screen background and the player layer renderer; the server
-whitelist/blacklist config and the `allowAllNonStackableItems` toggle; a
-hopper/item-capability bridge (`ITEM_ITEMS` is the pin's item-container
-capability, so a `ResourceHandler` registered through `item_capability` is now
-possible); tooltips (`ItemPart::tooltip`); sounds and particles.
+**Out (gaps, next slices):** the full radial menu screen (picking any belt
+slot or hotbar slot) and the remaining keybinds (`key.toolbelt.slot`/`cycle.*`)
+— 0.2.4 implements the slot-0 swap minimum of `key.toolbelt.open` through the
+stamped client→server action route (see the radialtooltip section); wearing
+the belt (Curios and the mod's own belt slot); the `IItemInBelt` per-item tick
+(`ItemPart::inventory_tick` is the pin's shape for it); anvil/sewing upgrades;
+the pouch item and the dyed belt; the custom screen background and the player
+layer renderer; the server whitelist/blacklist config and the
+`allowAllNonStackableItems` toggle; a hopper/item-capability bridge
+(`ITEM_ITEMS` is the pin's item-container capability, so a `ResourceHandler`
+registered through `item_capability` is now possible); tooltips
+(`ItemPart::tooltip`); sounds and particles.
 
 **Deliberate deviations:**
 
@@ -652,6 +659,134 @@ like a shulker box. All prior legs (commands, refusals, menu click,
 crafting recipes, anvil upgrade chain 2 to 9) re-proved green at the new
 pin with exact readouts."
 
+## Radial re-gate + swap key, slot-0 minimum (0.2.4)
+
+Skills: superpowers/using-superpowers,writing-plans,test-driven-development,systematic-debugging,verification-before-completion; BeautifulRust/rust-best-practices,rust-review
+
+### Gate first (logged)
+
+Full census: `../_shared/evidence/toolbelt-radialtooltip/gate-grep.txt`.
+Slot status first: 5/5 running (other ports), 12 waiting, **no toolbelt
+orphan lease to adopt**, none duplicated.
+
+- **Client→server action helper PRESENT at `11cd443`** (stamped, in-surface):
+  `Registrar::register_key_mapping` registers upstream's swap key
+  (`KeyRegistration::new("swap", "key.keyboard.r").label("key.toolbelt.open")`);
+  `Hooks::input_key` fires for window and control-socket keys alike and reads
+  the bound key back with `ClientHost::mod_key`; `ClientHost::send_chat`
+  sends the line as the player's own chat to the server's `run_mod_command`,
+  acting-player-scoped. Proven at this pin by `ports/utilityvest` (its radial
+  swap keybind by exactly this route; its notes record that the
+  `client_tick_post` + `consume_click` route never counted a click for a
+  both-side mod in game) and `ports/ironjetpacks` (a `ctl key h tap` in-game
+  leg toggles hover through the same route).
+- The typed/raw **payload** surface is also present (`add_typed_payload`,
+  `ClientHost::send_payload_to_server`, `IPayloadHandler`/`IPayloadContext`)
+  but no port in this tree uses it; it is not needed because the action
+  helper above is present and proven, so the helper path was taken.
+- **`ItemPart::tooltip` surface present** (`hook:tooltip`, collect, client;
+  also global `hook:item_tooltip`) — recorded as the fallback and **not
+  taken**, because the helper path succeeded.
+
+Verdict: **helper path** — slot-0 swap minimum. The full radial menu screen
+(still blocked on choosing among slots/hotbar slots in a client screen) is
+not part of this slice; only the swap key's slot-0 trade is implemented.
+
+### What shipped
+
+- **Keybind** `swap` (default `R`, label `key.toolbelt.open`, category
+  `key.toolbelt.category` — both carried lang keys). A press while playing
+  (`ClientHost::playing`) sends `/toolbelt swap` as the player's own chat;
+  the key itself never mutates game state.
+- **Server action** `/toolbelt swap` at permission level 0 (every player may
+  trade; the other usages stay level 2). It finds the belt in the main
+  inventory (not the main hand — the selected slot cannot be the swap's other
+  side) and trades the main-hand stack with belt slot 0 under the pure
+  `swap_decision` rule: an allowed held stack exchanges (into an empty slot
+  0, or out of slot 0 into an empty hand); a held stack the belt refuses
+  (plain stackable, belt, bundle, container) swaps nothing. The belt write
+  lands first through its inventory place; a refused hand write restores the
+  belt (the menu-click safety pattern), so no stack is duplicated or lost.
+  Help now lists six usages.
+- Pure rules in `src/runtime.rs`: `swap_decision`/`SwapDecision`,
+  `swap_presses`, `SWAP_KEY_ID`/`SWAP_KEY_DEFAULT`/`SWAP_COMMAND`.
+
+### TDD — red, then green
+
+Tests first in `src/runtime.rs` (`a_swap_exchanges_an_allowed_held_stack_with_belt_slot_zero`,
+`a_swap_refuses_a_plain_stack_and_an_empty_pair`,
+`only_a_press_of_the_bound_swap_key_fires`). Red run (forwarded):
+**23 compile errors** (`E0425`/`E0433`, `could not compile`), `TEST_EXIT:101`
+(`unit-red.log`). Green after the minimal implementation: **23 passed**
+(17 runtime + 6 glue), `TEST_EXIT:0`, re-run after `cargo fmt` touched
+`lib.rs` on sync-back, still 23 passed.
+
+### In game (launcher-built delivered bytes)
+
+New leg in `tools/e2e.sh` after the sneak-extract legs, every step parsed:
+
+- Setup exact: belt held, readout `toolbelt:belt size=2 slots=1/2 contents=[0:minecraft:iron_axe(1)]`;
+  iron pickaxe selected and parsed held from `ctl inventory` (`.held.item`).
+- `ctl key r tap` → held parses `minecraft:iron_axe`, readout becomes exactly
+  `... contents=[0:minecraft:iron_pickaxe(1)]`, pickaxe inventory count 0.
+- Reverse: select the axe (now held), `ctl key r tap` again → held parses
+  `minecraft:iron_pickaxe`, readout restored exactly to the axe in slot 0.
+- **Plain differential**: a held stone (64) + `ctl key r tap` → held still
+  parses `minecraft:stone`, readout byte-identical before/after, stone count
+  still 64. The gesture acted (the two directions above prove the key path)
+  and the plain stack swapped nothing.
+- `SELFTEST=1` now inverts **in this leg** (moved from the early stone block,
+  so a selftest run proves every prior leg green first): it asserts the stone
+  is in belt slot 0 and fails `FAIL: SELFTEST: ...` + `EXIT:1`.
+- All prior recut legs re-proved green **in the same run**: bundle refusal,
+  both click paths (`right_click_block` insert without opening the chest,
+  empty-hand differential opens it; `use_item` air insert), menu-open and
+  in-menu refresh, both sneak extracts exact, full-inventory safety,
+  `craft_check.py` (both recipes, iron-less control), `anvil_check.py`
+  (2→9 chain, leather and nine-slot controls), and the `CONTROL_GAME` leg.
+  No screenshot was taken in this slice (helper path, no rendered claim);
+  the tooltip fallback's vision requirement therefore does not arise.
+
+### 0.2.4 ladder (evidence in `toolbelt-radialtooltip/`)
+
+Forwarded first (`BUILD_LOCAL` unset) per step; scoped-local only where the
+recut slice already logged a forwarded failure for that exact step:
+
+| Step | Route | Result |
+|---|---|---|
+| unit (red) | forwarded | 23 compile errors, TEST_EXIT:101 |
+| unit / clippy (pre-fmt) | forwarded | 23 passed TEST_EXIT:0 / CLIPPY_EXIT:0 |
+| fmt | forwarded | FMT_EXIT:0 (sync-back touched `lib.rs`) |
+| unit / clippy (post-fmt) | forwarded | 23 passed / CLIPPY_EXIT:0, 0 warnings |
+| build x2 | forwarded | BUILD_EXIT:0 both, byte-identical (`cmp`) |
+| check | forwarded (HORIZON_SDK_BASE channel) | CHECK_EXIT:0, 0.2.4 native-1/11cd443/e59da90 |
+| fits | **scoped-local only** (recut precedent: forwarded exit 2, signature mismatch on the remote download) | `11cd443  made for`, FITS_EXIT:0 |
+| verify-sdk-package | local script | 1/1 verified, VERIFY_EXIT:0 |
+| launcher build | **scoped-local only** (recut precedent: forwarded exit 127 path, then exit 10 remote lacks ALSA/udev) | `native-11cd443-c78a5f48885c`, toolbelt 0.2.4 compiled (one retry after a shared-cache "native build running" refusal) |
+| e2e default | **scoped-local only** (recut precedent: forwarded exit 127, then exit 1 no CTL/GAME; legs are `--offscreen`) | PASS + `EXIT:0` (`e2e-launcher-0.2.4.log`) |
+| e2e SELFTEST | scoped-local (same e2e step) | FAIL + `EXIT:1` (`e2e-selftest-0.2.4.log`) |
+
+The package: **51,448 B**, SHA-256
+`4a905746176496f75173cee5c17727ddc0a746818ec7c676645de60658316e83`, **35
+entries**, no packed `Cargo.lock`, `uses.json` 363 entries with
+`made_for 11cd4438f756aa5ed1fb90802dfde0cf7a9e38be` (new stamped handles:
+`hook:input_key` + fields, `method:Hooks::input_key`,
+`method:KeyMappingsRegistrar::register_key_mapping`,
+`method:prelude::ClientInputClientHost::{mod_key, playing}`,
+`method:prelude::NetworkClientHost::send_chat`). Supersedes 0.2.3 (48,360 B,
+SHA-256 `d4439eb1265c94d4a50bf31b4b6faf7fe523cf31127e876c68bc41f85b46d6e0`).
+Runtime SHA-256 `a4896d15e9aeb7c3813fd2d63d2d42da6bc4d9ac4ead7e3b64590770a5a2a4a0`.
+Held, not published by this slice: the orchestrator appends the Update record.
+
+Changelog 0.2.4 for the publisher (verbatim):
+
+"The swap key from upstream's radial menu, slot-0 minimum: the registered R
+keybind (key.toolbelt.open, rebindable) now trades the held stack with belt
+slot 0 through a stamped client-to-server action, proved in game in both
+directions with exact readouts (a plain stackable in hand swaps nothing).
+/toolbelt gains a level-0 swap usage for the same trade; help lists six
+usages. No other behaviour changes."
+
 ## Coverage — every family in the jar
 
 | Family (jar) | State | Where |
@@ -661,17 +796,18 @@ pin with exact readouts."
 | capacity/merge/extract + full-inventory safety | tested | capacity leg, "extraction that does not fit" leg |
 | belt menu (list + click-to-take + refresh while open) | tested | menu leg; block-click open and in-menu put refresh at 0.2.3 |
 | off-hand right-click insert (`use_item`), block-click insert (`right_click_block`), sneak extract (both paths), click-to-open | tested | air leg and 0.2.3 click-path legs in `e2e-launcher-11cd443.log`, exact readouts; empty-hand chest differential |
-| `/toolbelt put take info menu help` | tested | help (5 usages), put/take/info/menu legs |
+| `/toolbelt put take info menu swap help` | tested | help (6 usages), put/take/info/menu legs; swap legs via the keybind |
 | belt recipe (shaped) | tested | `craft_check.py` |
 | `toolbelt:pouch` item + recipe | tested | `craft_check.py` |
 | anvil upgrade (2→9, XP table, one pouch, contents kept) | tested | `anvil_check.py` (leather and nine-slot controls) |
 | sewing-kit upgrade recipes | not ported | needs `sewingkit`, not in the registry |
-| radial menu + `key.toolbelt.*` | blocked(no client→server action helper at this pin) | ARCHITECTURE §3 gap table |
+| `key.toolbelt.open` swap key (slot-0 trade, both directions) | tested | 0.2.4 swap leg in `e2e-launcher-0.2.4.log` (exact readouts, plain-stack differential, SELFTEST inverts); runtime `swap_decision`/`swap_presses` unit tests |
+| full radial menu screen + `key.toolbelt.slot`/`cycle.*` | not ported | needs a client screen to pick among belt/hotbar slots; the slot-0 gesture above is the minimum that the stamped action helper proves |
 | wearing the belt (Curios / own belt slot, `onWornTick`) | not ported | needs an accessory-slot API and the renderer |
 | `IItemInBelt` per-item tick | not ported | no item in this mod implements it; `ItemPart::inventory_tick` is the future shape |
 | dyed belt (dye component model override) | not ported | model/texture carried only for the belt's own model override |
 | custom screen background, player-layer renderer | not ported | client renderer; tier boundary |
-| tooltips (`text.toolbelt.tooltip`) | not ported | `ItemPart::tooltip` exists at the pin; client-side, unprovable through this harness |
+| tooltips (`text.toolbelt.tooltip`) | not ported | `ItemPart::tooltip` exists at the pin (gate-logged in the 0.2.4 slice as the fallback surface); not taken because the swap-key helper path succeeded |
 | server config: whitelist/blacklist, `allowAllNonStackableItems`, `anvilUpgrading` | not ported | needs `config_files()`/settings; today the port behaves as the AUTO defaults without the sewing kit |
 | hopper/item-capability (`Capabilities.Item`) | not ported | nothing to attach it to without the worn belt |
 | sounds, particles, creative-tab membership | not ported | cosmetic; `give`/recipes are the tested paths |
@@ -792,22 +928,23 @@ instead of inserting one."*
 
 ## Files
 
-- `horizon-mod.toml` — the only manifest: `id = "toolbelt"`, `version = "0.2.3"`,
+- `horizon-mod.toml` — the only manifest: `id = "toolbelt"`, `version = "0.2.4"`,
   `api = "0.2"`, `side = "both"`, `[native]` pinned to `11cd443` / `e59da90`.
 - `Cargo.toml` — one crate; the only dependency is `horizon-mod-api` from
   `.horizon/sdk/`.
-- `src/lib.rs` — the one `#[mod_api::horizon_mod] impl Hooks` (11 hooks, `anvil_update`
-  among them) and the belt's `ItemPart`, with 6 glue tests.
-- `src/runtime.rs` — the pure engine with its 14 tests (the retired 10 plus the
-  container-bearing rule and the three upgrade rules).
+- `src/lib.rs` — the one `#[mod_api::horizon_mod] impl Hooks` (11 methods,
+  `anvil_update` and the 0.2.4 `input_key` among them) and the belt's
+  `ItemPart`, with 6 glue tests.
+- `src/runtime.rs` — the pure engine with its 17 tests (the retired 10 plus the
+  container-bearing rule, the three upgrade rules and the three swap-key rules).
 - `assets/toolbelt/**` (23 files), `data/toolbelt/**` (4 files) — the carried content
   (the pouch's model, definition, texture, recipe and lang are part of it).
 - `LICENSE`, `LICENSE-NOTICE.md`, `README.md` — inside the package.
 - `tools/e2e.sh`, `tools/craft_check.py`, `tools/anvil_check.py` — the in-game
   scenario and its two recipe/menu drivers (they need a launcher-built game).
-- `toolbelt.hmod` — the delivered package, **48,360 B**, SHA-256
-  `d4439eb1265c94d4a50bf31b4b6faf7fe523cf31127e876c68bc41f85b46d6e0`, 35 entries
-  (0.2.3 at `11cd443`; supersedes the 0.2.2 line above in the recut section).
+- `toolbelt.hmod` — the delivered package, **51,448 B**, SHA-256
+  `4a905746176496f75173cee5c17727ddc0a746818ec7c676645de60658316e83`, 35 entries
+  (0.2.4 at `11cd443`; supersedes the 0.2.3 line above in the recut section).
 - `FINDINGS.md`, `VALIDATION.md`, this file.
 - Evidence: `../_shared/evidence/toolbelt/` (`sdk-*.log`, `sdk-uses.json`,
   `sdk-sha256.txt`, `upgrade-test-red.log`, `sdk-fresh-clone.md` for determinism and
@@ -842,20 +979,14 @@ Skills: superpowers/using-superpowers, brainstorming, writing-plans, test-driven
 
 ## Next slice
 
-Re-gate the radial key menu row at `11cd443` before anything else: the
-coverage row reads "radial menu + `key.toolbelt.*` — blocked(no
-client→server action helper at this pin)". The recut census already shows
-the pin gained client→server surfaces since the old pin (payload hosts and
-related handles in the additive delta), so the next slice starts with a
-logged gate grep of the `11cd443` SDK surface for a stamped client→server
-action/packet helper a keybind can trigger (and for `ItemPart` tooltip as
-the smaller fallback family if the gate still fails). If a helper exists,
-the in-game assertion is: with the belt held and a tool inside, the swap
-key gesture parsed from `ctl` inventory/readout moves that exact stack
-between hand and belt slot 0 (readout before and after exact), a plain item
-in hand swaps nothing, and `SELFTEST` inverts both. If the gate still
-fails, report `blocked(<symbol>)` with the grep evidence and take the
-tooltip row instead: `ItemPart::tooltip` exists at this pin, proved by an
-offscreen screenshot read-opened showing `text.toolbelt.tooltip` lines on
-the belt and none on a plain tool, with the pixel differential inverted
-under SELFTEST.
+Take the tooltip row next (`text.toolbelt.tooltip`, "Upgrades: %s (%s slots)" —
+the one registered-but-unproven fallback surface the 0.2.4 gate logged):
+implement the belt's `ItemPart::tooltip` lines (the belt's current size/slots
+read from its components) and prove them in game by an offscreen screenshot
+read-opened (frames compared against the parsed lines, stop-and-report on any
+disagreement) showing the belt lines verbatim and none on a plain tool, with
+the pixel differential inverted under `SELFTEST`. It fits the tier (content +
+machines, client half only, no server change) and needs no new hook: the gate
+already confirmed `hook:tooltip` (collect, client) at `11cd443`. After that,
+the remaining rows in order: the full radial menu screen (pick any belt or
+hotbar slot — needs a proven client screen surface), then wearing/Curios.

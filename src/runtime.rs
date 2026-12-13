@@ -110,6 +110,52 @@ pub fn allows(policy: &Policy, stack: &BeltStack) -> bool {
     policy.allow_stackable || stack.max_stack <= 1
 }
 
+/// The swap keybind's registration id within this mod and its default key:
+/// upstream's `key.toolbelt.open` ("Swap Tool", default `R`).
+pub const SWAP_KEY_ID: &str = "swap";
+pub const SWAP_KEY_DEFAULT: &str = "key.keyboard.r";
+
+/// The chat line a swap-key press sends as the player's own chat, so the
+/// server runs the swap acting-player-scoped (`run_mod_command`).
+pub const SWAP_COMMAND: &str = "/toolbelt swap";
+
+/// Whether a key event is a press of the swap keybind's bound key, by its
+/// physical name or the name the keyboard layout produced for it.
+pub fn swap_presses(
+    bound: Option<&str>,
+    key: &str,
+    layout_key: Option<&str>,
+    press: bool,
+) -> bool {
+    press
+        && bound
+            .is_some_and(|bound| bound == key || layout_key.is_some_and(|layout| bound == layout))
+}
+
+/// What a swap gesture (main hand against belt slot 0) may do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SwapDecision {
+    /// The held stack and slot 0 trade places (either side may be empty).
+    Exchange,
+    /// The held stack is one the belt refuses, so nothing moves.
+    HeldRefused,
+    /// Empty hand over an empty slot 0: nothing to trade.
+    Nothing,
+}
+
+/// The slot-0 swap rule: an allowed held stack exchanges with belt slot 0
+/// (into an empty slot, or out of it into an empty hand); a held stack the
+/// belt refuses - a plain stackable, a belt, a container - swaps nothing.
+pub fn swap_decision(held: Option<&BeltStack>, slot0: Option<&BeltStack>) -> SwapDecision {
+    let held = held.filter(|stack| stack.count > 0);
+    match held {
+        Some(held) if !allows(&Policy::default(), held) => SwapDecision::HeldRefused,
+        Some(_) => SwapDecision::Exchange,
+        None if slot0.is_some() => SwapDecision::Exchange,
+        None => SwapDecision::Nothing,
+    }
+}
+
 pub fn find_insertion(slots: &[Option<BeltStack>], size: u8, stack: &BeltStack) -> Insertion {
     let len = slot_count(size).min(slots.len());
     for (index, slot) in slots.iter().take(len).enumerate() {
@@ -366,6 +412,79 @@ mod tests {
         assert!(!is_upgrade_material("minecraft:leather"));
         assert!(!is_upgrade_material("minecraft:string"));
         assert!(!is_upgrade_material(BELT_ITEM));
+    }
+
+    #[test]
+    fn a_swap_exchanges_an_allowed_held_stack_with_belt_slot_zero() {
+        let held = stack("minecraft:iron_pickaxe", 1, 1);
+        let stored = stack("minecraft:iron_axe", 1, 1);
+        assert_eq!(
+            swap_decision(Some(&held), Some(&stored)),
+            SwapDecision::Exchange,
+            "an allowed held tool trades with slot 0, in either direction"
+        );
+        assert_eq!(
+            swap_decision(Some(&held), None),
+            SwapDecision::Exchange,
+            "an allowed held tool goes into an empty slot 0"
+        );
+        assert_eq!(
+            swap_decision(None, Some(&stored)),
+            SwapDecision::Exchange,
+            "an empty hand takes slot 0's stack out"
+        );
+    }
+
+    #[test]
+    fn a_swap_refuses_a_plain_stack_and_an_empty_pair() {
+        let stone = stack("minecraft:stone", 64, 64);
+        let stored = stack("minecraft:iron_axe", 1, 1);
+        assert_eq!(
+            swap_decision(Some(&stone), Some(&stored)),
+            SwapDecision::HeldRefused,
+            "a plain stackable in hand swaps nothing"
+        );
+        assert_eq!(
+            swap_decision(Some(&stone), None),
+            SwapDecision::HeldRefused,
+            "a refused held stack never enters slot 0"
+        );
+        assert_eq!(
+            swap_decision(None, None),
+            SwapDecision::Nothing,
+            "an empty hand over an empty slot 0 has nothing to trade"
+        );
+    }
+
+    #[test]
+    fn only_a_press_of_the_bound_swap_key_fires() {
+        assert!(swap_presses(
+            Some(SWAP_KEY_DEFAULT),
+            "key.keyboard.r",
+            None,
+            true
+        ));
+        assert!(swap_presses(
+            Some(SWAP_KEY_DEFAULT),
+            "key.keyboard.unknown",
+            Some("key.keyboard.r"),
+            true
+        ));
+        assert!(!swap_presses(
+            Some(SWAP_KEY_DEFAULT),
+            "key.keyboard.r",
+            None,
+            false
+        ));
+        assert!(!swap_presses(
+            Some(SWAP_KEY_DEFAULT),
+            "key.keyboard.h",
+            None,
+            true
+        ));
+        assert!(!swap_presses(None, "key.keyboard.r", None, true));
+        assert_eq!(SWAP_KEY_ID, "swap");
+        assert_eq!(SWAP_COMMAND, "/toolbelt swap");
     }
 
     #[test]
