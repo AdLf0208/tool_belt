@@ -94,6 +94,18 @@ pub fn is_upgrade_material(item: &str) -> bool {
     item == POUCH_ITEM
 }
 
+/// The belt's tooltip line key (`ToolBeltItem.appendHoverText`):
+/// `"text.toolbelt.tooltip"` = `Upgrades: %s (%s slots)`.
+pub const TOOLTIP_KEY: &str = "text.toolbelt.tooltip";
+
+/// The tooltip line's two arguments for a belt of `size` slots: the upgrades
+/// applied beyond the base two, and the slot count itself. Every read clamps
+/// to 2..=9 first, as `getBeltSize` does.
+pub fn tooltip_args(size: u8) -> (u8, u8) {
+    let size = clamp_size(size);
+    (size - MIN_SIZE, size)
+}
+
 /// `ConfigData.isItemStackAllowed`, minus the whitelist (not carried in this
 /// slice): a blacklisted item, a bundle or a belt is always refused, and
 /// stackable items are refused unless the policy allows them.
@@ -485,6 +497,20 @@ mod tests {
         assert!(!swap_presses(None, "key.keyboard.r", None, true));
         assert_eq!(SWAP_KEY_ID, "swap");
         assert_eq!(SWAP_COMMAND, "/toolbelt swap");
+    }
+
+    #[test]
+    fn the_tooltip_line_counts_upgrades_beyond_the_base_two() {
+        // Upstream's `appendHoverText` line is
+        // `text.toolbelt.tooltip` = "Upgrades: %s (%s slots)" with the
+        // arguments (size - 2, size): how many pouches the belt took, and
+        // how many slots it now has.
+        assert_eq!(tooltip_args(2), (0, 2), "a fresh belt took no upgrades");
+        assert_eq!(tooltip_args(3), (1, 3));
+        assert_eq!(tooltip_args(9), (7, 9), "seven pouches take a belt to nine");
+        assert_eq!(tooltip_args(0), (0, 2), "every size read clamps first");
+        assert_eq!(tooltip_args(40), (7, 9), "clamped to nine, so seven upgrades");
+        assert_eq!(TOOLTIP_KEY, "text.toolbelt.tooltip");
     }
 
     #[test]

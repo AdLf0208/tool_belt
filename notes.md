@@ -19,12 +19,13 @@ map, the helper mapping and every trap. `src/runtime.rs` **carries** the retired
 0.2.2 anvil-upgrade rules (see [`## Slice 2`](#slice-2--the-belt-upgrade-the-pouch-and-the-anvil-022));
 its pre-0.2.2 file was SHA-256
 `e6ed170244c7e46e112dfc406efe5abe9ef8efb259ef29be8674226706ceba78`.
-Version **0.2.4**; the retired submission was `toolbelt` 0.1.0 (PR **#573**,
+Version **0.2.5**; the retired submission was `toolbelt` 0.1.0 (PR **#573**,
 closed by the format purge). Pin: SDK nightly
 **`11cd4438f756aa5ed1fb90802dfde0cf7a9e38be`** (2026-12-06) + horizon-mixins
 `e59da9094f0c2fdda6c627fe9eff22dec6a906f0` (0.2.3 recut from `0a875da`, which
 0.2.2 had repinned from `0b14f8a`; see the recut section below. 0.2.4 adds the
-slot-0 swap key; see the radialtooltip section below).
+slot-0 swap key; see the radialtooltip section below. 0.2.5 adds the tooltip
+belt lines; see the tooltip section below).
 
 Status: **slices 1 and 2 implemented and verified in-game** — the belt item, its
 two-to-nine-slot on-item storage, the insert/extract rules, a belt menu, the
@@ -107,6 +108,7 @@ wearing/Curios, the sewing-kit upgrades and the server config are deferred
 | `register_commands` | `Hooks::register_commands` | `toolbelt put|take|info|menu|help` (level 2) and `swap` (level 0) |
 | `run_mod_command` | `Hooks::run_mod_command` | runs them with typed arguments |
 | `input_key` | `Hooks::input_key` | a press of the registered swap keybind sends `/toolbelt swap` as the player's own chat (0.2.4) |
+| `tooltip` | `ItemPart::tooltip` | the belt lines (`Upgrades: N (M slots)`) from the stack's size component (0.2.5) |
 
 Helpers used: `MenusServerHost::{open_menu, menu_set_items, close_menu}`,
 `ItemStack::{get, set, to_nbt, from_nbt}`, `EntityRef::capability` with
@@ -135,8 +137,8 @@ the pouch item and the dyed belt; the custom screen background and the player
 layer renderer; the server whitelist/blacklist config and the
 `allowAllNonStackableItems` toggle; a hopper/item-capability bridge
 (`ITEM_ITEMS` is the pin's item-container capability, so a `ResourceHandler`
-registered through `item_capability` is now possible); tooltips
-(`ItemPart::tooltip`); sounds and particles.
+registered through `item_capability` is now possible); sounds and particles.
+(The tooltip lines shipped in 0.2.5; see the tooltip section below.)
 
 **Deliberate deviations:**
 
@@ -787,6 +789,133 @@ directions with exact readouts (a plain stackable in hand swaps nothing).
 /toolbelt gains a level-0 swap usage for the same trade; help lists six
 usages. No other behaviour changes."
 
+## Tooltip belt lines (0.2.5)
+
+Skills: superpowers/using-superpowers,writing-plans,test-driven-development,systematic-debugging,verification-before-completion; BeautifulRust/rust-best-practices
+
+### Gate first (logged)
+
+Full census: `../_shared/evidence/toolbelt-tooltiprow/gate-grep.txt`.
+Slot status first: 5/5 running (other ports), 15 waiting, **no toolbelt
+orphan lease to adopt**, none duplicated.
+
+- **`ItemPart::tooltip` registration PRESENT at `11cd443`**:
+  `method:ItemPart::tooltip` — `fn tooltip(&self, _: &dyn ClientHost, _:
+  &mut TooltipEvent<'_>)`, side client, hook `hook:tooltip` (collect, the
+  scoped part hook at `Item.appendHoverText`); `TooltipEvent` carries
+  `stack: &ItemStack` and `lines: &mut Vec<(Text, u32)>` (`u32::MAX` keeps
+  the text's own colour). The belt part is already attached in `register`,
+  so no new registration is needed. Global `hook:item_tooltip` exists too
+  and is not needed.
+- **Component size read**: the port's `belt_size(stack)` already reads
+  `toolbelt:belt_size` (`ItemStack::get(&SizeComponent)`, clamped 2..=9,
+  missing reads 2) for info/menu/anvil; the tooltip reuses that read on the
+  client stack. The in-game leg proves the client-side read specifically:
+  the anvil's size-9 belt must show 7 upgrades, not the fresh-belt 0.
+- **Lang key PRESENT**: carried `assets/toolbelt/lang/en_us.json` holds
+  `"text.toolbelt.tooltip": "Upgrades: %s (%s slots)"`. Upstream's
+  arguments (read from `gigaherz/ToolBelt` at the jar's commit, behaviour
+  only — `ToolBeltItem.appendHoverText`): `size - 2` then `size`, i.e. the
+  pouches taken beyond the base two, then the slot count. A fresh belt
+  reads `Upgrades: 0 (2 slots)`; the nine-slot belt reads
+  `Upgrades: 7 (9 slots)`.
+- `Text::translate(key, Vec<Text>)` is in the surface (precedents at this
+  pin: tiab, gmut, mekanismcovers, pocketstorage tooltips).
+
+Verdict: **gate green** — implemented, no `blocked(symbol)` part. Version
+0.2.5 verified unused against the registry entry on main (0.2.1, 0.2.2;
+0.2.3/0.2.4 in open PRs).
+
+### What shipped
+
+- Pure rule in `src/runtime.rs`: `tooltip_args(size) -> (upgrades, slots)`
+  (clamped read, `size - 2`, `size`) and `TOOLTIP_KEY`.
+- Glue in `src/lib.rs`: `Belt::tooltip` pushes the one translated line with
+  `u32::MAX` colour. Only the belt's part is asked, so a plain tool never
+  gains the line.
+
+### TDD — red, then green
+
+Test first in `src/runtime.rs`
+(`the_tooltip_line_counts_upgrades_beyond_the_base_two`: 2→(0,2), 3→(1,3),
+9→(7,9), clamps 0→(0,2) and 40→(7,9), plus the lang key). Red run
+(forwarded): **6 compile errors** (`E0425`, `could not compile`),
+`TEST_EXIT:101` (`unit-red.log`). Green: **24 passed** (18 runtime + 6
+glue), re-run after `cargo fmt`, still 24.
+
+### In game (offscreen, launcher-built delivered bytes)
+
+New leg in `tools/e2e.sh` after the anvil leg, in the same run as every
+prior leg (swap-key R legs included, all green):
+
+- The anvil's belt is parsed exact first:
+  `toolbelt:belt size=9 slots=1/9 contents=[0:minecraft:iron_pickaxe(1)]`.
+  Survival inventory opened; the belt, a plain iron pickaxe and a plain
+  diamond fixtures are found by parsed `ctl screen` slots and hovered at
+  their parsed `ctl ui` bounds centres (`ctl scroll-at X Y 0`,
+  the pocketstorage hover shape).
+- **Vision (read-opened PNGs, `tooltiprow/tooltip-*.png`)**: the belt frame
+  shows the tooltip box verbatim — `Tool Belt` / `Upgrades: 7 (9 slots)` —
+  matching the parsed size-9 readout in the same run (the chat at the
+  frame's left shows it too). The plain pickaxe frame shows only
+  `Iron Pickaxe` plus vanilla's attribute lines (`4 Attack Damage`,
+  `1.2 Attack Speed`) — **no belt line**. The plain diamond frame shows
+  `Diamond` only. Vision and parsed component agree; no stop-and-report
+  case arose.
+- **Pixel differential** (dark-fill count scoped to the inventory region):
+  belt 60,940 > diamond 42,196 in the default run. `SELFTEST=1` inverts it
+  in this leg (moved from the swap leg, so every prior leg proves green
+  first): belt 64,544 vs diamond 45,418, the flipped assertion fails
+  `FAIL: SELFTEST: ...` + `EXIT:1`.
+- Harness facts this leg needed (recorded, not product changes): the
+  parsed screen/ui replies can be slot-less under load (both parses retry),
+  the whole-frame pixel count drifts with the world behind the GUI (the
+  count is scoped to the inventory region), and the End dragon killed the
+  survival fixture mid-hover in one run (a Resistance effect covers the
+  few hover seconds; one selftest frame was the death screen).
+
+### 0.2.5 ladder (evidence in `toolbelt-tooltiprow/`)
+
+Forwarded first (`BUILD_LOCAL` unset) per step; scoped-local only where
+that exact step's forwarded attempt is logged failing in this slice:
+
+| Step | Route | Result |
+|---|---|---|
+| unit (red) | forwarded | 6 compile errors, TEST_EXIT:101 |
+| unit / clippy | forwarded | 24 passed TEST_EXIT:0 / CLIPPY_EXIT:0 |
+| fmt | forwarded | FMT_EXIT:0, FMTCHECK_EXIT:0 |
+| unit (post-fmt) | forwarded | 24 passed, TEST_EXIT:0 |
+| build x2 | forwarded | BUILD_EXIT:0 both, byte-identical (`cmp` via sha256) |
+| check | forwarded (HORIZON_SDK_BASE channel) | CHECK_EXIT:0, 0.2.5 native-1/11cd443/e59da90 |
+| fits | forwarded failed FITS_EXIT:2 (`no SDK release for a build starting 11cd443` on the remote) → **scoped-local fits only** (signature-mismatch precedent, radialtooltip slice) | `11cd443  made for`, FITS_EXIT:0 |
+| verify-sdk-package | local script | 1/1 verified, VERIFY_EXIT:0 |
+| launcher build | forwarded failed exit 10 (remote lacks ALSA/udev dev files) → **scoped-local build only** (radialtooltip precedent) | `native-11cd443-d7e4f77762ae`, toolbelt 0.2.5 compiled |
+| e2e forwarded | forwarded | E2E_EXIT:1, `no exported game for toolbelt` on the remote (`e2e-forwarded-attempt.txt`) |
+| e2e default | **scoped-local only** (offscreen precedent, radialtooltip slice: forwarded has no CTL/GAME for this script) | PASS + `EXIT:0` (`e2e-launcher-0.2.5.log`) |
+| e2e SELFTEST | scoped-local (same e2e step) | FAIL + `EXIT:1` (`e2e-selftest-0.2.5.log`) |
+
+The package: **52,440 B**, SHA-256
+`d2672b3926e3181910c90563f27c5dd626aa86dadb90c616e31af0637e1d368c`, **35
+entries**, no packed `Cargo.lock`, `uses.json` 379 entries with
+`made_for 11cd4438f756aa5ed1fb90802dfde0cf7a9e38be` (new stamped handles:
+`hook:tooltip` + fields, `method:ItemPart::tooltip`,
+`handle:text::Text::translate`). Supersedes 0.2.4 (51,448 B,
+SHA-256 `4a905746176496f75173cee5c17727ddc0a746818ec7c676645de60658316e83`).
+Runtime SHA-256 `0caa37c4418d5e3b44acdd8058723812b5bc895b4d47506e4aa0b6a4a81a0403`.
+Held, not published by this slice (0.2.4 was just published as PR #2106):
+the orchestrator appends the Update record.
+
+Changelog 0.2.5 for the publisher (verbatim):
+
+"The belt's tooltip line, from upstream's appendHoverText: hovering the
+belt now reads Upgrades: N (M slots), N the pouches it took beyond the
+base two and M its current slot count, read from the belt_size component
+(a fresh belt reads Upgrades: 0 (2 slots), the anvil's nine-slot belt
+reads Upgrades: 7 (9 slots)). Proven in game by read-opened offscreen
+hover screenshots over the size-9 belt, a plain pickaxe and a plain
+diamond in the same run, with the pixel differential inverted under
+SELFTEST. No other behaviour changes."
+
 ## Coverage — every family in the jar
 
 | Family (jar) | State | Where |
@@ -807,7 +936,7 @@ usages. No other behaviour changes."
 | `IItemInBelt` per-item tick | not ported | no item in this mod implements it; `ItemPart::inventory_tick` is the future shape |
 | dyed belt (dye component model override) | not ported | model/texture carried only for the belt's own model override |
 | custom screen background, player-layer renderer | not ported | client renderer; tier boundary |
-| tooltips (`text.toolbelt.tooltip`) | not ported | `ItemPart::tooltip` exists at the pin (gate-logged in the 0.2.4 slice as the fallback surface); not taken because the swap-key helper path succeeded |
+| tooltips (`text.toolbelt.tooltip`, `Upgrades: %s (%s slots)`) | tested | 0.2.5 `ItemPart::tooltip` leg in `e2e-launcher-0.2.5.log`: read-opened hover screenshots show `Upgrades: 7 (9 slots)` verbatim over the parsed size-9 belt, no belt line over a plain pickaxe, name-only over a plain diamond; cropped pixel differential belt 60,940 > diamond 42,196, inverted under SELFTEST (FAIL/EXIT:1); runtime `tooltip_args` unit test |
 | server config: whitelist/blacklist, `allowAllNonStackableItems`, `anvilUpgrading` | not ported | needs `config_files()`/settings; today the port behaves as the AUTO defaults without the sewing kit |
 | hopper/item-capability (`Capabilities.Item`) | not ported | nothing to attach it to without the worn belt |
 | sounds, particles, creative-tab membership | not ported | cosmetic; `give`/recipes are the tested paths |
@@ -928,23 +1057,25 @@ instead of inserting one."*
 
 ## Files
 
-- `horizon-mod.toml` — the only manifest: `id = "toolbelt"`, `version = "0.2.4"`,
+- `horizon-mod.toml` — the only manifest: `id = "toolbelt"`, `version = "0.2.5"`,
   `api = "0.2"`, `side = "both"`, `[native]` pinned to `11cd443` / `e59da90`.
 - `Cargo.toml` — one crate; the only dependency is `horizon-mod-api` from
   `.horizon/sdk/`.
 - `src/lib.rs` — the one `#[mod_api::horizon_mod] impl Hooks` (11 methods,
   `anvil_update` and the 0.2.4 `input_key` among them) and the belt's
-  `ItemPart`, with 6 glue tests.
-- `src/runtime.rs` — the pure engine with its 17 tests (the retired 10 plus the
-  container-bearing rule, the three upgrade rules and the three swap-key rules).
+  `ItemPart` (`use_item` plus the 0.2.5 `tooltip`), with 6 glue tests.
+- `src/runtime.rs` — the pure engine with its 18 tests (the retired 10 plus the
+  container-bearing rule, the three upgrade rules, the three swap-key rules
+  and the tooltip-args rule).
 - `assets/toolbelt/**` (23 files), `data/toolbelt/**` (4 files) — the carried content
   (the pouch's model, definition, texture, recipe and lang are part of it).
 - `LICENSE`, `LICENSE-NOTICE.md`, `README.md` — inside the package.
 - `tools/e2e.sh`, `tools/craft_check.py`, `tools/anvil_check.py` — the in-game
   scenario and its two recipe/menu drivers (they need a launcher-built game).
-- `toolbelt.hmod` — the delivered package, **51,448 B**, SHA-256
-  `4a905746176496f75173cee5c17727ddc0a746818ec7c676645de60658316e83`, 35 entries
-  (0.2.4 at `11cd443`; supersedes the 0.2.3 line above in the recut section).
+- `toolbelt.hmod` — the delivered package, **52,440 B**, SHA-256
+  `d2672b3926e3181910c90563f27c5dd626aa86dadb90c616e31af0637e1d368c`, 35 entries
+  (0.2.5 at `11cd443`; supersedes the 0.2.4 line above in the radialtooltip
+  section).
 - `FINDINGS.md`, `VALIDATION.md`, this file.
 - Evidence: `../_shared/evidence/toolbelt/` (`sdk-*.log`, `sdk-uses.json`,
   `sdk-sha256.txt`, `upgrade-test-red.log`, `sdk-fresh-clone.md` for determinism and
@@ -979,14 +1110,16 @@ Skills: superpowers/using-superpowers, brainstorming, writing-plans, test-driven
 
 ## Next slice
 
-Take the tooltip row next (`text.toolbelt.tooltip`, "Upgrades: %s (%s slots)" —
-the one registered-but-unproven fallback surface the 0.2.4 gate logged):
-implement the belt's `ItemPart::tooltip` lines (the belt's current size/slots
-read from its components) and prove them in game by an offscreen screenshot
-read-opened (frames compared against the parsed lines, stop-and-report on any
-disagreement) showing the belt lines verbatim and none on a plain tool, with
-the pixel differential inverted under `SELFTEST`. It fits the tier (content +
-machines, client half only, no server change) and needs no new hook: the gate
-already confirmed `hook:tooltip` (collect, client) at `11cd443`. After that,
-the remaining rows in order: the full radial menu screen (pick any belt or
-hotbar slot — needs a proven client screen surface), then wearing/Curios.
+The full radial menu screen (the coverage row "full radial menu screen +
+`key.toolbelt.slot`/`cycle.*` | not ported"): picking any belt slot or hotbar
+slot from the R-key radial, of which 0.2.4 shipped only the slot-0 swap
+minimum. It fits the tier (content + machines, client screen half only) and
+needs a proven client-screen surface to choose among slots — gate that first
+(registered screen/overlay hooks and a client-to-server slot-pick action at
+`11cd443`, with citations; absent surface is `blocked(symbol)`, not a fake
+screen). The in-game assertion that would prove it: open the radial over the
+belt holding a pickaxe in slot 0 and an axe in slot 1, pick slot 1 by the
+screen's own input, and assert the parsed held stack becomes the axe with the
+exact `/toolbelt info` readout showing the pickaxe back in belt slot 0 — plus
+a plain-stackable held differential that swaps nothing, inverted under
+`SELFTEST`. After that, wearing/Curios.

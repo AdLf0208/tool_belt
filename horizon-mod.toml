@@ -1,12 +1,13 @@
 id = "toolbelt"
 name = "Tool Belt"
-version = "0.2.4"
+version = "0.2.5"
 description = """A port of Tool Belt for Horizon: a belt item that stores tools in its own
 2-to-9 slots. A right click with an allowed off-hand stack inserts it, a sneak right click
 moves the first stored tool back to the inventory, and any other right click opens the belt
 menu, whose slots give a stack back on a click. The swap key (R by default) trades the held
 stack with belt slot 0. /toolbelt put|take|info|menu|swap|help drives the same storage from the
-keyboard. A belt with a pouch in an anvil grows one slot, for the jar's level cost. The full
+keyboard. A belt with a pouch in an anvil grows one slot, for the jar's level cost, and its
+tooltip line counts the upgrades it took. The full
 radial menu, wearing the belt and the sewing-kit upgrades are not ported yet."""
 authors = ["David Quintana", "AdLf0208"]
 # A native mod: Rust in src/, compiled by the launcher against the game build [native] pins,

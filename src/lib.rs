@@ -21,13 +21,15 @@ use mod_api::{
     HostTransaction, InputKeyEvent, InteractionResult, ItemPart, ItemPlace, ItemResource,
     ItemStack, KeyAction, KeyRegistration, MenuClickedEvent, MenuClosedEvent, MenuReplace,
     PlayerRef, RegisterCommandsEvent, Registrar, RegistrationContext, RightClickBlockEvent,
-    RunModCommandEvent, ServerHost, ServerTickEvent, ServerTickPhase, Tag, Text, UseItemEvent,
+    RunModCommandEvent, ServerHost, ServerTickEvent, ServerTickPhase, Tag, Text, TooltipEvent,
+    UseItemEvent,
 };
 
 use crate::runtime::{
     BELT_ITEM, BUNDLE_ITEM, BeltStack, DEFAULT_SIZE, Insertion, POUCH_ITEM, Policy,
-    SWAP_COMMAND, SWAP_KEY_DEFAULT, SWAP_KEY_ID, SwapDecision, allows, clamp_size, find_insertion,
-    is_upgrade_material, slot_count, swap_decision, swap_presses, upgrade_cost, upgraded_size,
+    SWAP_COMMAND, SWAP_KEY_DEFAULT, SWAP_KEY_ID, SwapDecision, TOOLTIP_KEY, allows, clamp_size,
+    find_insertion, is_upgrade_material, slot_count, swap_decision, swap_presses, tooltip_args,
+    upgrade_cost, upgraded_size,
 };
 
 /// The two custom component ids, registered before content loads.
@@ -460,6 +462,24 @@ impl ItemPart for Belt {
             return None;
         };
         clicked(host, &self.state, event.stack, event.hand, event.player)
+    }
+
+    /// Upstream's tooltip line (`ToolBeltItem.appendHoverText`): how many
+    /// upgrades the belt took beyond its base two slots, and how many slots
+    /// it has now, read from the stack's own size component. Only the belt's
+    /// part is asked, so a plain tool never gains the line.
+    fn tooltip(&self, _host: &dyn ClientHost, event: &mut TooltipEvent<'_>) {
+        let (upgrades, slots) = tooltip_args(belt_size(event.stack));
+        event.lines.push((
+            Text::translate(
+                TOOLTIP_KEY,
+                vec![
+                    Text::literal(upgrades.to_string()),
+                    Text::literal(slots.to_string()),
+                ],
+            ),
+            u32::MAX,
+        ));
     }
 }
 

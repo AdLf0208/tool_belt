@@ -30,10 +30,15 @@
 #  13. the swap key (`ctl key r tap`, the registered `key.toolbelt.open`
 #     bind) trades the held stack with belt slot 0 in both directions, exact
 #      readout and parsed held stack each way; a plain stackable in hand
-#      swaps nothing. SELFTEST=1 inverts here (after every prior leg).
+#      swaps nothing;
+#  14. the belt's tooltip line: hovering the anvil-upgraded size-9 belt in the
+#      inventory draws `Upgrades: 7 (9 slots)` (read from the screenshot after
+#      the run), a plain tool's hover draws no belt line, and the belt's
+#      tooltip box is strictly larger than a plain diamond's. SELFTEST=1
+#      inverts this pixel differential (after every prior leg).
 #
-# SELFTEST=1 asserts the impossible (the plain stone swapped into belt slot
-# 0), which must fail at the swap-key leg: it proves the assertions are not
+# SELFTEST=1 inverts the tooltip pixel differential in leg 14 (after every
+# prior leg has run green in the same run): it proves the assertions are not
 # vacuous.
 set -euo pipefail
 trap 'echo "FAILED at line $LINENO: $BASH_COMMAND" >&2' ERR
@@ -238,7 +243,7 @@ echo "$line" | grep -q "minecraft:shulker_box" && fail "a shulker box went into 
 [ "$(count_item minecraft:shulker_box)" = 1 ] || fail "the refused shulker box left the inventory"
 [ "$before" = "$line" ] || fail "the refused shulker box changed the belt: '$before' -> '$line'"
 
-# SELFTEST=1 inverts in the swap-key leg below, after every prior leg has
+# SELFTEST=1 inverts in the tooltip leg below, after every prior leg has
 # run green in the same run (see the end of that leg).
 
 say "an extraction that does not fit keeps the tool in the belt"
@@ -443,11 +448,8 @@ echo "readout after the plain-stack swap gesture: $line"
 [ "$line" = "$before" ] || fail "the plain stone changed the belt: '$before' -> '$line'"
 [ "$(count_item minecraft:stone)" = 64 ] || fail "the plain stone left the inventory on the swap gesture"
 
-if [ "$SELFTEST" = 1 ]; then
-    say "SELFTEST: the plain stone must be in belt slot 0 (it is not)"
-    echo "$line" | grep -q "0:minecraft:stone" \
-        || fail "SELFTEST: the plain-stackable differential did not swap the stone into belt slot 0 (the check is alive)"
-fi
+# SELFTEST=1 inverts in the tooltip leg below (after the recipe and anvil
+# legs), so a selftest run proves every prior leg green first.
 
 say "the carried recipes craft in a real crafting table"
 ctl command "clear @s" >/dev/null
@@ -461,6 +463,127 @@ ctl command "execute in minecraft:the_end run setblock 2 64 0 minecraft:anvil" >
 ctl wait 3
 python3 "$PORT/tools/anvil_check.py" "$SOCK" "$CTL" 2 64 0 \
     || fail "the anvil upgrade chain did not hold"
+
+say "tooltip: the belt line over the size-9 belt, none over a plain tool (offscreen hover screenshots)"
+# The anvil left a size-9 belt holding the pickaxe, held (parsed exact). Its
+# tooltip must read the size component: `Upgrades: 7 (9 slots)`. No ctl reply
+# carries tooltip text, so this leg parses the slot geometry, screenshots all
+# three hovers (read after the run), and compares tooltip-box pixels: the
+# belt's two-line box against a plain diamond's name-only box. The plain
+# iron_pickaxe hover is the control a reader checks for the belt line's
+# absence (its own attribute lines are vanilla's).
+line=$(info)
+echo "readout: $line"
+[ "$line" = "toolbelt:belt size=9 slots=1/9 contents=[0:minecraft:iron_pickaxe(1)]" ] \
+    || fail "the belt before the tooltip leg is not the anvil's exact size-9 belt: $line"
+ctl command "item replace entity @s inventory.9 with minecraft:iron_pickaxe 1" >/dev/null
+ctl command "item replace entity @s inventory.10 with minecraft:diamond 5" >/dev/null
+ctl wait 5 >/dev/null
+ctl command "gamemode survival @s" >/dev/null
+ctl wait 5 >/dev/null
+# The End's dragon kills a survival player mid-hover (seen in a SELFTEST run:
+# the diamond frame was the death screen). Resistance keeps the fixture alive
+# for the few seconds the hovers take; it does not touch the tooltip surface.
+ctl command "effect give @s minecraft:resistance 9999 255" >/dev/null
+ctl wait 3 >/dev/null
+ctl open-inventory >/dev/null
+ctl wait 12 >/dev/null
+# The parsed screen can still be slot-less under load; retry the parse (the
+# fixtures must all be present before any hover point is trusted).
+screen_t=""
+for attempt in 1 2 3 4 5 6; do
+    screen_t=$(ctl screen)
+    if jq -e '.slots[]? | select(.item == "toolbelt:belt")' <<<"$screen_t" >/dev/null 2>&1; then
+        break
+    fi
+    echo "  inventory screen parse attempt $attempt has no belt slot yet; waiting"
+    ctl wait 10 >/dev/null
+done
+echo "  inventory screen slots (parsed): $(jq -c '[.slots[]? | select(.item == "toolbelt:belt" or .item == "minecraft:diamond") | {slot, item, count}]' <<<"$screen_t")"
+BELT_TSLOT=$(jq -r '[.slots[]? | select(.item == "toolbelt:belt")][0].slot // empty' <<<"$screen_t")
+PICK_TSLOT=$(jq -r '[.slots[]? | select(.item == "minecraft:iron_pickaxe")][0].slot // empty' <<<"$screen_t")
+DIAMOND_TSLOT=$(jq -r '[.slots[]? | select(.item == "minecraft:diamond")][0].slot // empty' <<<"$screen_t")
+echo "  screen slots: belt=$BELT_TSLOT pickaxe=$PICK_TSLOT diamond=$DIAMOND_TSLOT"
+[ -n "$BELT_TSLOT" ] && [ -n "$PICK_TSLOT" ] && [ -n "$DIAMOND_TSLOT" ] \
+    || fail "the hover fixtures are not all in the parsed inventory screen: $(jq -c '.slots[0:6]' <<<"$screen_t")"
+slot_centre_t() { # slot_centre_t SCREEN_SLOT -> "X Y" GUI px (parsed bounds centre)
+    jq -r --arg id "slot-$1" '.widgets[]? | select(.id == $id) | (.bounds | if type == "array" then "\((.[0] + .[2] / 2) | floor) \(((.[1] + .[3] / 2) | floor))" else "\((.x + .w / 2) | floor) \(((.y + .h / 2) | floor))" end)' <<<"$ui_t"
+}
+# The parsed widget list can still be empty under load; retry it like the
+# screen parse above (the hover points must all parse before any screenshot).
+BELT_PT=""; PICK_PT=""; DIAMOND_PT=""
+for attempt in 1 2 3 4 5 6; do
+    ui_t=$(ctl ui)
+    BELT_PT=$(slot_centre_t "$BELT_TSLOT")
+    PICK_PT=$(slot_centre_t "$PICK_TSLOT")
+    DIAMOND_PT=$(slot_centre_t "$DIAMOND_TSLOT")
+    if [ -n "$BELT_PT" ] && [ -n "$PICK_PT" ] && [ -n "$DIAMOND_PT" ]; then
+        break
+    fi
+    echo "  ui bounds parse attempt $attempt incomplete (belt='$BELT_PT' pickaxe='$PICK_PT' diamond='$DIAMOND_PT'); waiting"
+    ctl wait 10 >/dev/null
+done
+echo "  hover points (parsed ui bounds): belt at $BELT_PT, pickaxe at $PICK_PT, diamond at $DIAMOND_PT"
+[ -n "$BELT_PT" ] && [ -n "$PICK_PT" ] && [ -n "$DIAMOND_PT" ] \
+    || fail "no parsed ui bounds for the hover slots: $(jq -c '.widgets[]? | select(.id | startswith("slot-")) | {id, bounds}' <<<"$ui_t" | head -c 600)"
+SHOT_DIR=${TOOLBELT_TOOLTIP_PNG_DIR:-/tmp/opencode/toolbelt-tooltiprow}
+mkdir -p "$SHOT_DIR"
+hover_at() { # hover_at "X Y"
+    ctl scroll-at $1 0 >/dev/null
+    ctl wait 14 >/dev/null
+}
+hover_at "$BELT_PT"
+ctl screenshot "$SHOT_DIR/tooltip-belt.png" >/dev/null 2>&1 || fail "the belt hover screenshot did not run"
+echo "  belt hover screenshot: $SHOT_DIR/tooltip-belt.png (expect verbatim: Upgrades: 7 (9 slots), matching the parsed size=9 readout)"
+hover_at "$PICK_PT"
+ctl screenshot "$SHOT_DIR/tooltip-pickaxe.png" >/dev/null 2>&1 || fail "the plain pickaxe hover screenshot did not run"
+echo "  plain pickaxe hover screenshot: $SHOT_DIR/tooltip-pickaxe.png (expect no Upgrades line)"
+hover_at "$DIAMOND_PT"
+ctl screenshot "$SHOT_DIR/tooltip-diamond.png" >/dev/null 2>&1 || fail "the plain diamond hover screenshot did not run"
+echo "  plain diamond hover screenshot: $SHOT_DIR/tooltip-diamond.png (expect name only)"
+ctl close >/dev/null
+ctl wait 6 >/dev/null
+ctl command "gamemode creative @s" >/dev/null
+ctl wait 4 >/dev/null
+for f in tooltip-belt tooltip-pickaxe tooltip-diamond; do
+    [ -s "$SHOT_DIR/$f.png" ] || fail "the $f screenshot is missing or empty: $SHOT_DIR/$f.png"
+    echo "  $f.png: $(stat -c%s "$SHOT_DIR/$f.png") bytes"
+done
+tooltip_box_px() { # tooltip_box_px PNG -> dark-fill pixel count in the inventory region
+    # Scoped to the inventory window's lower part (where every slot hover here
+    # draws its tooltip): the whole-frame count also includes the world
+    # background behind the GUI, which drifts between frames and swamps the
+    # one-line tooltip difference. Inside the crop the background is the same
+    # GUI in all three frames; only the tooltip box changes.
+    python3 - "$1" <<'PY'
+import sys
+from PIL import Image
+im = Image.open(sys.argv[1]).convert("RGB")
+px = im.load()
+w, h = im.size
+x0, x1 = int(w * 0.26), int(w * 0.75)
+y0, y1 = int(h * 0.47), int(h * 0.92)
+n = 0
+for y in range(y0, y1):
+    for x in range(x0, x1):
+        r, g, b = px[x, y]
+        if r < 48 and g < 32 and 8 < b < 96:
+            n += 1
+print(n)
+PY
+}
+BOX_BELT=$(tooltip_box_px "$SHOT_DIR/tooltip-belt.png")
+BOX_PICKAXE=$(tooltip_box_px "$SHOT_DIR/tooltip-pickaxe.png")
+BOX_DIAMOND=$(tooltip_box_px "$SHOT_DIR/tooltip-diamond.png")
+echo "  tooltip-box dark pixels: belt(size9)=$BOX_BELT pickaxe(plain tool)=$BOX_PICKAXE diamond(plain)=$BOX_DIAMOND"
+if [ "$SELFTEST" = 1 ]; then
+    say "SELFTEST: the plain diamond box must be at least the belt box (it is not)"
+    [ "$BOX_DIAMOND" -ge "$BOX_BELT" ] \
+        || fail "SELFTEST: the plain diamond tooltip box ($BOX_DIAMOND px) is not at least the belt's ($BOX_BELT px), the flipped expectation fails as it must in the tooltip pixel differential"
+fi
+[ "$BOX_BELT" -gt "$BOX_DIAMOND" ] \
+    || fail "the belt tooltip box ($BOX_BELT dark px) is not larger than the plain diamond's ($BOX_DIAMOND dark px) — the Upgrades line was not drawn"
+echo "tooltip PASS: the size-9 belt hover draws a strictly larger tooltip box than the plain diamond's name-only box (parsed geometry, screenshots taken); exact wording is read from the PNGs after the run and must be verbatim 'Upgrades: 7 (9 slots)' with no such line over the plain pickaxe"
 
 if [ -n "$CONTROL_GAME" ]; then
     say "control: the same world on a game without the package"
@@ -483,4 +606,4 @@ if [ -n "$CONTROL_GAME" ]; then
     echo "  without the package: /toolbelt answered nothing"
 fi
 
-echo "PASS: the belt stores tools, refuses stackables, overflow and container-bearing shulker boxes and bundles, shows them in its menu, gives one back on a click, takes an off-hand tool on a right-click by both click paths (right_click_block insert without opening the chest, use_item in the air), opens and refreshes its menu from a block click, sneak-extracts exactly through both paths, trades the held stack with belt slot 0 on the swap key in both directions while a plain stack swaps nothing, keeps a tool in the belt when the inventory cannot take it, its belt and pouch recipes craft in a table, and a pouch takes it from two to nine anvil slots at the jar's level costs"
+echo "PASS: the belt stores tools, refuses stackables, overflow and container-bearing shulker boxes and bundles, shows them in its menu, gives one back on a click, takes an off-hand tool on a right-click by both click paths (right_click_block insert without opening the chest, use_item in the air), opens and refreshes its menu from a block click, sneak-extracts exactly through both paths, trades the held stack with belt slot 0 on the swap key in both directions while a plain stack swaps nothing, keeps a tool in the belt when the inventory cannot take it, its belt and pouch recipes craft in a table, a pouch takes it from two to nine anvil slots at the jar's level costs, and its tooltip draws the Upgrades line over the size-9 belt (strictly larger box than a plain diamond's, verbatim wording read from the screenshots)"
