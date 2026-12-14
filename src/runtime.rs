@@ -289,6 +289,73 @@ pub fn pick_decision(held: Option<&BeltStack>, stored: Option<&BeltStack>) -> Sw
     swap_decision(held, stored)
 }
 
+/// Upstream's cycle keybinds (`key.toolbelt.cycle.left`/`cycle.right`), with
+/// reachable defaults for this port: upstream registers both unbound, so
+/// comma/period are the port's deviation (rebindable), left meaning previous.
+pub const CYCLE_LEFT_KEY_ID: &str = "cycle_left";
+pub const CYCLE_RIGHT_KEY_ID: &str = "cycle_right";
+pub const CYCLE_LEFT_KEY_DEFAULT: &str = "key.keyboard.comma";
+pub const CYCLE_RIGHT_KEY_DEFAULT: &str = "key.keyboard.period";
+
+/// The chat lines the insert sector and the cycle keys send as the player's
+/// own chat, so the server resolves them acting-player-scoped.
+pub const INSERT_COMMAND: &str = "/toolbelt insert";
+pub const CYCLE_NEXT_COMMAND: &str = "/toolbelt cycle next";
+pub const CYCLE_PREV_COMMAND: &str = "/toolbelt cycle prev";
+
+/// Which way a cycle key walks the occupied belt slots.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CycleDirection {
+    Next,
+    Previous,
+}
+
+/// Upstream's insert sector (`SwapItems` with slot -1): the first empty slot
+/// takes the held stack and occupied slots are never touched. `occupied`
+/// holds one flag per belt slot; `None` means the belt is full (or has no
+/// slots), so nothing is inserted. (Upstream also merges into a matching
+/// stack first; this port's insert rule only admits non-stackables, so no
+/// mergeable slot can ever be present.)
+pub fn insert_target(occupied: &[bool]) -> Option<usize> {
+    occupied.iter().position(|&slot_occupied| !slot_occupied)
+}
+
+/// The next occupied slot a cycle key trades with, walking `occupied` with
+/// wraparound and skipping empty slots: from no current slot, next starts at
+/// the first occupied slot and previous at the last; from a current slot
+/// (even one that has since emptied) it continues from that slot's place.
+/// `None` when no slot is occupied.
+pub fn cycle_target(
+    occupied: &[bool],
+    current: Option<usize>,
+    direction: CycleDirection,
+) -> Option<usize> {
+    let occupied_slots: Vec<usize> = occupied
+        .iter()
+        .enumerate()
+        .filter_map(|(index, &slot_occupied)| slot_occupied.then_some(index))
+        .collect();
+    match direction {
+        CycleDirection::Next => match current {
+            None => occupied_slots.first().copied(),
+            Some(current) => occupied_slots
+                .iter()
+                .copied()
+                .find(|&slot| slot > current)
+                .or_else(|| occupied_slots.first().copied()),
+        },
+        CycleDirection::Previous => match current {
+            None => occupied_slots.last().copied(),
+            Some(current) => occupied_slots
+                .iter()
+                .copied()
+                .rev()
+                .find(|&slot| slot < current)
+                .or_else(|| occupied_slots.last().copied()),
+        },
+    }
+}
+
 pub fn find_insertion(slots: &[Option<BeltStack>], size: u8, stack: &BeltStack) -> Insertion {
     let len = slot_count(size).min(slots.len());
     for (index, slot) in slots.iter().take(len).enumerate() {
@@ -756,6 +823,64 @@ mod tests {
         assert_eq!(RADIAL_RADIUS_IN, 30.0);
         assert_eq!(RADIAL_RADIUS_OUT, 60.0);
         assert_eq!(RADIAL_ITEM_RADIUS, 45.0);
+    }
+
+    #[test]
+    fn insert_targets_the_first_empty_slot() {
+        // Upstream's insert (`SwapItems` with slot -1): the first empty slot
+        // takes the held stack; occupied slots are never touched.
+        assert_eq!(insert_target(&[false, false]), Some(0));
+        assert_eq!(insert_target(&[true, false, true]), Some(1));
+        assert_eq!(insert_target(&[true, true]), None, "a full belt inserts nowhere");
+        assert_eq!(insert_target(&[]), None);
+    }
+
+    #[test]
+    fn cycling_walks_the_occupied_slots_with_wraparound() {
+        // Occupied slots 0 and 2 of a three-slot belt: next/prev skip the
+        // empty slot 1 and wrap at both ends; no current slot starts at the
+        // first (next) or last (prev) occupied slot.
+        let occupied = [true, false, true];
+        assert_eq!(cycle_target(&occupied, None, CycleDirection::Next), Some(0));
+        assert_eq!(cycle_target(&occupied, None, CycleDirection::Previous), Some(2));
+        assert_eq!(
+            cycle_target(&occupied, Some(0), CycleDirection::Next),
+            Some(2),
+            "next skips the empty slot 1"
+        );
+        assert_eq!(
+            cycle_target(&occupied, Some(2), CycleDirection::Next),
+            Some(0),
+            "next wraps from the last occupied slot to the first"
+        );
+        assert_eq!(
+            cycle_target(&occupied, Some(0), CycleDirection::Previous),
+            Some(2),
+            "previous wraps from the first occupied slot to the last"
+        );
+        assert_eq!(
+            cycle_target(&occupied, Some(2), CycleDirection::Previous),
+            Some(0)
+        );
+        assert_eq!(
+            cycle_target(&occupied, Some(1), CycleDirection::Next),
+            Some(2),
+            "a current slot that emptied still cycles from its place"
+        );
+        assert_eq!(cycle_target(&[true], Some(0), CycleDirection::Next), Some(0));
+        assert_eq!(cycle_target(&[false, false], None, CycleDirection::Next), None);
+        assert_eq!(cycle_target(&[], Some(0), CycleDirection::Previous), None);
+    }
+
+    #[test]
+    fn the_cycle_keys_and_commands_keep_upstreams_names() {
+        assert_eq!(CYCLE_LEFT_KEY_ID, "cycle_left");
+        assert_eq!(CYCLE_RIGHT_KEY_ID, "cycle_right");
+        assert_eq!(CYCLE_LEFT_KEY_DEFAULT, "key.keyboard.comma");
+        assert_eq!(CYCLE_RIGHT_KEY_DEFAULT, "key.keyboard.period");
+        assert_eq!(INSERT_COMMAND, "/toolbelt insert");
+        assert_eq!(CYCLE_NEXT_COMMAND, "/toolbelt cycle next");
+        assert_eq!(CYCLE_PREV_COMMAND, "/toolbelt cycle prev");
     }
 
     #[test]

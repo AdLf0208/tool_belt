@@ -1257,6 +1257,163 @@ swap key, recipes, anvil upgrades, tooltip) green in the same run. Wearing
 the belt remains blocked: re-gated at 7ec3f5b, no equip/client-readback
 surface has landed."
 
+## Radial remainder: Insert sector + cycle keys, wearing re-gate (0.2.8)
+
+Skills: superpowers/using-superpowers,writing-plans,test-driven-development,systematic-debugging,verification-before-completion; BeautifulRust/rust-best-practices
+
+Adoption note (provider-outage respawns + owner stop/resume): the gate and the
+TDD red (31 × E0425/E0433, TEST_EXIT:101, `unit-red.log`) came from a
+predecessor and were re-verified from the artifacts, not redone. The
+implementation, ladder and in-game legs were finished here; the owner pause
+left `STOPPED.md` in the evidence dir, and this resume fixed only harness
+defects (below), assertions unchanged.
+
+### Wearing re-gate FIRST at 7ec3f5b (verdicts stand)
+
+Fresh census `../_shared/evidence/toolbelt-radialremainder/wearing-regrep.txt`
+against the 7ec3f5b surface: curio 0, accessor 0; `hook:mod_slot_will_change`
+still the owner-called notification; `PlaceProvider` is a storage backend
+only (`MenuSlotPlace::ModItem` backs a stack's contents, not equipping);
+`PlayerRef::inventory` still main-inventory only. Verdicts re-pinned
+unchanged: wearing `blocked(no worn-belt equip/client-readback surface at
+7ec3f5b)`; worn tick and renderer `blocked(no worn-belt source)`; radial-from-worn
+`blocked(no client worn-belt readback)`. No wearing code landed.
+
+### Gate for the remainder (GREEN, two recorded deviations)
+
+Upstream: the wheel appends one insert item last (`RadialMenuScreen.java:219-224`),
+whose click is `trySwap(-1)` — server-side first-empty (merging first, which
+this port's non-stackable-only rule makes unreachable); cycle keys are
+in-wheel only, hover +/-1 with wraparound, swap on release
+(`RadialMenuScreen.java:286-313`). Pin surfaces were all proven in the
+0.2.4-0.2.7 slices. Deviations carried: (a) the insert sector is always shown
+as the last sector (this port already shows every slot, so the -1 action
+stays reachable; an empty-hand insert then swaps nothing server-side);
+(b) cycle keys act directly while the wheel is open — comma = previous,
+period = next (upstream registers both unbound) — queueing a
+`/toolbelt cycle next|prev` exchange resolved server-side from the tracked
+last-traded slot, the press-model equivalent of hover-plus-release.
+
+### What shipped
+
+- Pure rules in `src/runtime.rs`: `insert_target` (first empty slot),
+  `cycle_target`/`CycleDirection` (occupied walk with wraparound, skipping
+  empties; from none, next = first occupied, prev = last), the cycle key ids
+  and defaults, `INSERT_COMMAND`/`CYCLE_NEXT_COMMAND`/`CYCLE_PREV_COMMAND`.
+- Glue in `src/lib.rs`: two more registered keybinds; the wheel gains the
+  insert sector (`+` tile, last of `slots+1` sectors, anchor button labelled
+  `+`); `screen_key_pressed_pre` queues a cycle exchange while the wheel is
+  open; the client tick sends insert/cycle lines like pick; server
+  `/toolbelt insert` (first empty, occupied untouched, empty/refused/full
+  move nothing) and `/toolbelt cycle next|prev` (level 0), both recording the
+  last-traded slot; help lists ten usages.
+
+### TDD — red adopted, green here
+
+Red (predecessor, forwarded): 31 compile errors, TEST_EXIT:101
+(`unit-red.log`). Green: **37 passed** (27 runtime + 10 glue), TEST_EXIT:0
+(`unit-green.log`, post-fmt `sdk-test-final.log`); clippy CLIPPY_EXIT:0;
+fmt FMT_EXIT:0. One glue compile error on the way (inventory slot index is
+`u32`, not `usize`) fixed in the new helper only.
+
+### Harness defects found and fixed (no assertion changed)
+
+1. `cycle_with_key` echoed its screen lines to stdout, which the caller
+   captured as the held stack — the first cycle assertion compared against
+   the echo text. Fixed by sending those echoes to stderr (`e2e.sh`).
+2. The anvil leg's `fresh_anvil` open failed twice in a row on the second
+   (own-leg) anvil run with `no face of block [2, 64, 0] is visible`:
+   `interact` raycasts and earlier mouse-driven legs had turned the view.
+   `tools/anvil_check.py` now faces the block (`look-at-block`) and retries
+   the open three times; the station assertion is unchanged — no step
+   proceeds until an anvil station is open. Attempts kept as
+   `e2e-launcher-attempt1-cyclecapture.log`, `attempt2-anvilopen.log`,
+   `attempt3-anvilface.log`, `attempt4-anvilface2.log` (all FAIL + EXIT:1).
+
+### In game (offscreen, launcher-built delivered bytes, same run)
+
+Setup exact: anvil-seeded nine-slot belt holding pickaxe slot 0 + shovel
+slot 2 with slot 1 empty; a chat pick of slot 2 sets the tracked slot.
+Then, each with parsed held stack and exact `/toolbelt info` readout:
+
+- cycle next (period, wheel open) wraps 2->0: held `minecraft:iron_pickaxe`,
+  readout `... contents=[0:minecraft:iron_shovel(1),2:minecraft:iron_axe(1)]`.
+- cycle next skips empty slot 1 (0->2): held `minecraft:iron_axe`, readout
+  `[0:minecraft:iron_shovel(1),2:minecraft:iron_pickaxe(1)]`.
+- cycle prev (comma) 2->0: held `minecraft:iron_shovel`, readout
+  `[0:minecraft:iron_axe(1),2:minecraft:iron_pickaxe(1)]`.
+- cycle prev wraps 0->2: held `minecraft:iron_pickaxe`, readout
+  `[0:minecraft:iron_axe(1),2:minecraft:iron_shovel(1)]`.
+- Insert sector click (+ anchor from parsed ui bounds): held empty, readout
+  `slots=3/9 contents=[0:minecraft:iron_axe(1),1:minecraft:iron_pickaxe(1),2:minecraft:iron_shovel(1)]`
+  — the held pickaxe in the first empty slot 1, occupied slots untouched.
+- Empty-hand insert: held stays empty, readout byte-identical.
+- SELFTEST inverts at the end of this leg: `FAIL: SELFTEST: the empty-hand
+  insert left the hand empty (observed held: 'none'), the insert check is
+  alive` + EXIT:1 (`e2e-selftest-0.2.8.log`), after every prior leg green.
+  The dyed leg's own inversion is unreachable in a selftest run.
+- Same default run (`e2e-launcher-0.2.8.log`, PASS + EXIT:0): dyed leg
+  (belt + red dye = `dyed_color` 11546150 = 0xB02E26 exact, both consumed,
+  belt + stone null), radial-open pick, swap both directions + plain
+  differential, recipes, anvil 2->9 at the jar's costs (run twice: the
+  cycle setup and its own leg), tooltip differential, control leg.
+- Vision (read-opened PNGs in the evidence dir): `radial-open.png` shows
+  pickaxe tile 0, axe tile 1 and the `+` insert tile over the Tool Belt hub
+  agreeing with the parsed size-2 readout; `radial-insert.png` shows the
+  crowded size-9 wheel with the `+` tile, axe/shovel icons and the cycle
+  swap chat lines agreeing; `tooltip-belt.png` shows `Upgrades: 7 (9 slots)`
+  verbatim; `dyed-belt.png` shows the red-tinted belt icon in slot 7 with
+  `Upgrades: 0 (2 slots)` / `Dyed`, agreeing with the parsed component.
+  No stop-and-report case arose.
+
+### 0.2.8 ladder (evidence in `toolbelt-radialremainder/`)
+
+Queue state at placement: saturated at dispatch (5/5, 11 waiting), idle at
+resume (0/5, 0 waiting); compile steps forwarded bare-PATH, e2e scoped-local
+Tier L (offscreen leg + pin-built launcher override, forwarded attempts
+logged: launcher exit 127 then 7, e2e missing CTL on the remote).
+
+| Step | Route | Result |
+|---|---|---|
+| unit (red) | forwarded (predecessor) | 31 compile errors, TEST_EXIT:101 (`unit-red.log`) |
+| unit / clippy / fmt | forwarded | 37 passed TEST_EXIT:0 / CLIPPY_EXIT:0 / FMT_EXIT:0 (`sdk-test-final.log`, `sdk-clippy.log`, `sdk-fmt.log`) |
+| build x2 | forwarded | BUILD_EXIT:0 both, byte-identical |
+| check | forwarded (SDK base channel) | CHECK_EXIT:0, 0.2.8 native-1/7ec3f5b/e59da90, 68,638 B |
+| fits | forwarded | `7ec3f5b  made for` (full pin), FITS_EXIT:0 |
+| verify-sdk-package | local script | 1/1 verified, VERIFY_EXIT:0 |
+| launcher build | forwarded exit 127/7 → **scoped-local with `HORIZON_LAUNCHER_OVERRIDE`** | `native-7ec3f5b-225d1929df36`, toolbelt 0.2.8 compiled, LAUNCHER_EXIT:0 |
+| e2e forwarded | forwarded | EXIT:1, missing CTL on the remote (`e2e-forwarded-attempt.log`) |
+| e2e default | scoped-local | PASS + `EXIT:0` (`e2e-launcher-0.2.8.log`) |
+| e2e SELFTEST | scoped-local | FAIL + `EXIT:1` (`e2e-selftest-0.2.8.log`) |
+| gates | local | `check-slice.py toolbelt --strict` exit 0; `check-e2e-logs.py toolbelt --strict` exit 0 (13 logs) and on the slice dir exit 0 (7 logs) |
+
+The package: **68,638 B**, SHA-256
+`8679187ee460d60673a18993482332f726c18e5842fb961117505e5ee12394c3`, **38
+entries**, no packed `Cargo.lock`, `uses.json` with `made_for
+7ec3f5b46c2cd06bff377e8080bffef3e7edff19` (new stamped handles include
+`hook:screen_key_pressed_pre` + fields and `method:Hooks::screen_key_pressed_pre`).
+Supersedes 0.2.7 (64,994 B, SHA-256
+`f88d21ed10f86a589eb03e5ea4e356a2665f1d5237db68b3cb0c21a72a503e8e`). The two
+harness-only fixes after the build (`e2e.sh`, `anvil_check.py`) are not
+packed; the delivered bytes are unchanged since the builds above (sha256
+re-measured after the e2e runs). Held, not published by this slice: the
+orchestrator appends the Update record via the publisher.
+
+Changelog 0.2.8 for the publisher (verbatim):
+
+"The radial remainder: the wheel gains upstream's insert sector (always the
+last sector here), which puts the held stack into the first empty belt slot
+leaving occupied slots untouched — an empty hand inserts nothing — and the
+two cycle keys (comma previous, period next, while the wheel is open) trade
+the held stack directly with the next or previous occupied belt slot,
+wrapping around and skipping empty slots. Proven in game on a nine-slot
+belt holding tools in slots 0 and 2 only: each cycle direction parsed the
+held stack and the exact /toolbelt info readout, insert landed in slot 1
+with slots 0 and 2 untouched, empty-hand insert changed nothing, inverted
+under SELFTEST, and every prior leg (dyed belt, radial pick, swap, recipes,
+anvil upgrades, tooltip) green in the same run. Wearing the belt remains
+blocked: re-gated at 7ec3f5b, no equip/client-readback surface has landed."
+
 ## Coverage — every family in the jar
 
 | Family (jar) | State | Where |
@@ -1266,14 +1423,14 @@ surface has landed."
 | capacity/merge/extract + full-inventory safety | tested | capacity leg, "extraction that does not fit" leg |
 | belt menu (list + click-to-take + refresh while open) | tested | menu leg; block-click open and in-menu put refresh at 0.2.3 |
 | off-hand right-click insert (`use_item`), block-click insert (`right_click_block`), sneak extract (both paths), click-to-open | tested | air leg and 0.2.3 click-path legs in `e2e-launcher-11cd443.log`, exact readouts; empty-hand chest differential |
-| `/toolbelt put take info menu swap pick help` | tested | help (7 usages), put/take/info/menu legs; swap legs via the keybind; pick from the radial screen |
+| `/toolbelt put take info menu swap pick insert cycle help` | tested | help (10 usages), put/take/info/menu legs; swap legs via the keybind; pick/insert/cycle from the radial screen and keybinds (0.2.8 leg) |
 | belt recipe (shaped) | tested | `craft_check.py` |
 | `toolbelt:pouch` item + recipe | tested | `craft_check.py` |
 | anvil upgrade (2→9, XP table, one pouch, contents kept) | tested | `anvil_check.py` (leather and nine-slot controls) |
 | sewing-kit upgrade recipes | not ported | needs `sewingkit`, not in the registry |
 | `key.toolbelt.open` swap key (slot-0 trade, both directions) | tested | 0.2.4 swap leg; re-proven at 0.2.6 in `e2e-launcher-0.2.6.log` both directions with exact readouts and the plain-stack differential (key release now routes through `screen_key_released_pre` + the tick poll while the wheel is open); runtime `swap_decision`/`swap_presses` unit tests |
-| full radial menu screen (pick any belt slot from the R-key wheel) | tested | 0.2.6 leg in `e2e-launcher-0.2.6.log`: `ctl key r down` opens the mod screen, clicking the parsed slot-1 anchor trades the held pickaxe for slot 1's axe with the exact readout (slot 0 kept), plain-stackable pick swaps nothing, Escape cancels, SELFTEST inverts; read-opened `radial-open.png` shows pickaxe/axe icons on tiles 0/1 over the `Tool Belt` hub agreeing with the parsed readout. Upstream's Insert (-1) sector, occupied-only display and `cycle.*` keys remain not ported (documented deviations) |
-| wearing the belt (Curios / own belt slot, `onWornTick`) | blocked(no worn-belt equip/client-readback surface at 7ec3f5b) | re-gated at 7ec3f5b in the dyed section: no slot registration added (`hook:mod_slot_will_change` unchanged owner-called), `MenuSlotPlace.ModItem` backs contents not equipping, `PlayerRef::inventory` still main-only; gate logs `evidence/toolbelt-wearing/gate-grep.txt` (11cd443) and `evidence/toolbelt-dyedbelt/gate-grep.txt` (7ec3f5b) |
+| full radial menu screen (pick any belt slot from the R-key wheel) | tested | 0.2.6 leg in `e2e-launcher-0.2.6.log`: `ctl key r down` opens the mod screen, clicking the parsed slot-1 anchor trades the held pickaxe for slot 1's axe with the exact readout (slot 0 kept), plain-stackable pick swaps nothing, Escape cancels, SELFTEST inverts; read-opened `radial-open.png` shows pickaxe/axe icons on tiles 0/1 over the `Tool Belt` hub agreeing with the parsed readout. 0.2.8 adds the Insert (-1) sector (always-shown last sector) and the `cycle.*` keys (comma/period direct exchange): cycle next/prev occupied wraparound skipping an empty slot, insert into the first empty slot with occupied slots untouched, empty-hand insert swaps nothing, SELFTEST inverts — exact parsed held stacks and readouts in `e2e-launcher-0.2.8.log`; occupied-only display remains a documented deviation (all slots shown) |
+| wearing the belt (Curios / own belt slot, `onWornTick`) | blocked(no worn-belt equip/client-readback surface at 7ec3f5b) | re-gated at 7ec3f5b in the dyed section and again first in the radial-remainder slice: no slot registration added (`hook:mod_slot_will_change` unchanged owner-called), `MenuSlotPlace.ModItem` backs contents not equipping, `PlayerRef::inventory` still main-only; gate logs `evidence/toolbelt-wearing/gate-grep.txt` (11cd443), `evidence/toolbelt-dyedbelt/gate-grep.txt` and `evidence/toolbelt-radialremainder/wearing-regrep.txt` (7ec3f5b) |
 | `IItemInBelt` per-item tick | blocked(no worn-belt source) | upstream `tickAllSlots` has no consumer in the jar (no item implements `IItemInBelt`); `hook:player_tick_post` dispatch exists but `inventory_tick` enumerates no mod place |
 | dyed belt (dye component model override) | tested | 0.2.7 leg in `e2e-launcher-0.2.7.log`: belt + red dye crafts one `toolbelt:belt` with parsed `minecraft:dyed_color` exactly 11546150 (0xB02E26) and both ingredients consumed (belt + stone null control); read-opened `dyed-belt.png` shows the red-tinted belt icon in slot 7 with a `Dyed` tooltip line agreeing with the parsed component, plain belt brown with no Dyed line; SELFTEST inverts the colour (FAIL/EXIT:1). The 2.2.10 jar's missing dye recipe is recorded under Upstream defects fixed in the dyed section |
 | custom screen background, player-layer renderer | blocked(no worn-belt source) | `hook:register_entity_layers`/`register_layer_definitions` are catalogued at 11cd443 (client, no in-tree precedent) but upstream draws only for a found worn belt; screen background remains the native menu deviation |
@@ -1398,7 +1555,7 @@ instead of inserting one."*
 
 ## Files
 
-- `horizon-mod.toml` — the only manifest: `id = "toolbelt"`, `version = "0.2.7"`,
+- `horizon-mod.toml` — the only manifest: `id = "toolbelt"`, `version = "0.2.8"`,
   `api = "0.2"`, `side = "both"`, `[native]` pinned to `7ec3f5b` / `e59da90`.
 - `Cargo.toml` — one crate; the only dependency is `horizon-mod-api` from
   `.horizon/sdk/`.
@@ -1417,9 +1574,9 @@ instead of inserting one."*
 - `tools/e2e.sh`, `tools/craft_check.py`, `tools/anvil_check.py`,
   `tools/dye_check.py` — the in-game scenario and its recipe/menu drivers
   (they need a launcher-built game).
-- `toolbelt.hmod` — the delivered package, **64,994 B**, SHA-256
-  `f88d21ed10f86a589eb03e5ea4e356a2665f1d5237db68b3cb0c21a72a503e8e`, 38 entries
-  (0.2.7 at `7ec3f5b`; supersedes the 0.2.6 line in the radialmenu section).
+- `toolbelt.hmod` — the delivered package, **68,638 B**, SHA-256
+  `8679187ee460d60673a18993482332f726c18e5842fb961117505e5ee12394c3`, 38 entries
+  (0.2.8 at `7ec3f5b`; supersedes the 0.2.7 line in the dyed section).
 - `FINDINGS.md`, `VALIDATION.md`, this file.
 - Evidence: `../_shared/evidence/toolbelt/` (`sdk-*.log`, `sdk-uses.json`,
   `sdk-sha256.txt`, `upgrade-test-red.log`, `sdk-fresh-clone.md` for determinism and
@@ -1457,19 +1614,19 @@ Skills: superpowers/using-superpowers, brainstorming, writing-plans, test-driven
 First, per the blocked-slice rule: re-gate wearing at the next pin before
 other work (watch for a mod-slot registrar, an equip surface for a mod place
 or body slot, and a client worn-belt readback; the gate logs in
-`evidence/toolbelt-wearing/gate-grep.txt` (11cd443) and
-`evidence/toolbelt-dyedbelt/gate-grep.txt` (7ec3f5b) are the checklist —
-`MenuSlotPlace.ModItem` contents-backing and `menu_slot_pickup` are the newest
-near-miss surfaces). The next landed slice after that re-gate is the full
-radial remainder: upstream's Insert (-1) sector and the `cycle.*` keys
-(`key.toolbelt.cycle.left`/`cycle.right`, both lang keys already carried in
-0.2.6's radial deviations). It fits the tier (content + machines, the landed
-client-screen surface generalised: a pick that inserts the held stack into
-the first empty belt slot, and cycle keys that pick the previous/next
-occupied slot). The in-game assertion that would prove it: with the belt
-holding tools in slots 0 and 2 only, the cycle key picks slot 2 then wraps
-to slot 0 (held stack and exact `/toolbelt info` readout parsed each way),
-Insert puts the held tool in the first empty slot leaving occupied slots
-untouched, an empty-hand Insert swaps nothing, inverted under `SELFTEST`.
-Sewing-kit upgrades remain blocked on the `sewingkit` mod not being in the
-registry.
+`evidence/toolbelt-wearing/gate-grep.txt` (11cd443),
+`evidence/toolbelt-dyedbelt/gate-grep.txt` and
+`evidence/toolbelt-radialremainder/wearing-regrep.txt` (7ec3f5b) are the
+checklist — `MenuSlotPlace.ModItem` contents-backing and `menu_slot_pickup`
+are the newest near-miss surfaces). The next landed slice after that re-gate
+is the server config family (Coverage row: whitelist/blacklist,
+`allowAllNonStackableItems`, `anvilUpgrading` — today the port behaves as the
+AUTO defaults without the sewing kit). It fits the tier (content + machines:
+the same insert engine gated by a config read instead of `Policy::default`).
+The in-game assertion that would prove it: with the config toggle written
+to allow stackables, `/toolbelt put minecraft:stone 1` changes the exact
+readout to contain the stone and the inventory count drops; with the
+default config the same put is refused byte-identical (the existing stone
+leg), inverted under `SELFTEST`. Gate the config surface first and report
+`blocked(<symbol>)` precisely if it is absent at that pin. Sewing-kit
+upgrades remain blocked on the `sewingkit` mod not being in the registry.

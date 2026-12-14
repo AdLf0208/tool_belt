@@ -24,14 +24,17 @@ use mod_api::{
     MenuClosedEvent,
     MenuReplace, PlayerRef, RegisterCommandsEvent, Registrar, RegistrationContext,
     RightClickBlockEvent, RunModCommandEvent, ScreenClosingEvent, ScreenKeyReleasedPreEvent,
-    ScreenMouseButtonPressedPreEvent, ScreenRenderPostEvent, ServerHost, ServerTickEvent,
+    ScreenKeyPressedPreEvent, ScreenMouseButtonPressedPreEvent, ScreenRenderPostEvent,
+    ServerHost, ServerTickEvent,
     ServerTickPhase, Tag, Text, TooltipEvent, UseItemEvent,
 };
 
 use crate::runtime::{
-    BELT_ITEM, BUNDLE_ITEM, BeltStack, DEFAULT_SIZE, DYED_COLOR_COMPONENT,
-    HAS_CUSTOM_COLOR_PROPERTY, Insertion, POUCH_ITEM, Policy, SWAP_COMMAND, SWAP_KEY_DEFAULT,
-    SWAP_KEY_ID, SwapDecision, TOOLTIP_KEY, allows, clamp_size, dyed_look, find_insertion,
+    BELT_ITEM, BUNDLE_ITEM, BeltStack, CYCLE_LEFT_KEY_DEFAULT, CYCLE_LEFT_KEY_ID,
+    CYCLE_NEXT_COMMAND, CYCLE_PREV_COMMAND, CYCLE_RIGHT_KEY_DEFAULT, CYCLE_RIGHT_KEY_ID,
+    CycleDirection, DEFAULT_SIZE, DYED_COLOR_COMPONENT, HAS_CUSTOM_COLOR_PROPERTY, INSERT_COMMAND,
+    Insertion, POUCH_ITEM, Policy, SWAP_COMMAND, SWAP_KEY_DEFAULT, SWAP_KEY_ID, SwapDecision,
+    TOOLTIP_KEY, allows, clamp_size, cycle_target, dyed_look, find_insertion, insert_target,
     is_upgrade_material, pick_command, pick_decision, sector_at, sector_center, slot_count,
     tooltip_args, upgrade_cost, upgraded_size,
 };
@@ -65,13 +68,16 @@ const OFF_HAND_ITEM: usize = 40;
 const ROOT: &str = "toolbelt";
 const TAKE_DEFAULT: u32 = 64;
 
-const HELP: [&str; 7] = [
+const HELP: [&str; 10] = [
     "/toolbelt put <item> <count>   insert from your inventory",
     "/toolbelt take <slot> <count>  move a belt slot to your inventory",
     "/toolbelt info                 size and contents of the held belt",
     "/toolbelt menu                 open the held belt's menu",
     "/toolbelt swap                 swap the held stack with belt slot 0",
     "/toolbelt pick <slot>          swap the held stack with a belt slot (radial)",
+    "/toolbelt insert               put the held stack in the first empty belt slot",
+    "/toolbelt cycle next           swap the held stack with the next occupied belt slot",
+    "/toolbelt cycle prev           swap the held stack with the previous occupied belt slot",
     "/toolbelt help                 this text",
 ];
 
@@ -172,8 +178,13 @@ struct State {
     guard: BTreeMap<u128, u8>,
     radial: Option<RadialScreen>,
     radial_pick: Option<usize>,
+    radial_insert: bool,
+    radial_cycle: Option<RadialAction>,
     radial_close: bool,
     radial_tap: bool,
+    /// The belt slot each player's last swap/pick/insert/cycle traded with:
+    /// the place a cycle key continues from, server-side.
+    last_traded: BTreeMap<u128, usize>,
 }
 
 /// What the client tick does with a wheel action its hooks queued: trade the
@@ -183,6 +194,9 @@ struct State {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RadialAction {
     Pick(usize),
+    Insert,
+    CycleNext,
+    CyclePrev,
     TapSwap,
     Close,
 }
@@ -244,10 +258,19 @@ impl State {
         self.radial_tap = true;
     }
 
+    /// Queues a cycle key's direct exchange (the press-model equivalent of
+    /// upstream's hover move plus release pick — see the 0.2.8 notes); the
+    /// last cycle press in a tick wins.
+    fn queue_radial_cycle(&mut self, action: RadialAction) {
+        self.radial_cycle = Some(action);
+    }
+
     /// Whether the wheel is open and no action is queued yet.
     fn radial_open_idle(&self) -> bool {
         self.radial.is_some()
             && self.radial_pick.is_none()
+            && !self.radial_insert
+            && self.radial_cycle.is_none()
             && !self.radial_close
             && !self.radial_tap
     }
@@ -259,13 +282,17 @@ impl State {
     /// a key let go with nothing else queued.
     fn take_radial_action(&mut self) -> Option<RadialAction> {
         let pick = self.radial_pick.take();
+        let insert = std::mem::take(&mut self.radial_insert);
+        let cycle = self.radial_cycle.take();
         let close = std::mem::take(&mut self.radial_close);
         let tap = std::mem::take(&mut self.radial_tap);
-        match (pick, close, tap) {
-            (Some(slot), _, _) => Some(RadialAction::Pick(slot)),
-            (None, true, _) => Some(RadialAction::Close),
-            (None, false, true) => Some(RadialAction::TapSwap),
-            (None, false, false) => None,
+        match (pick, insert, cycle, close, tap) {
+            (Some(slot), _, _, _, _) => Some(RadialAction::Pick(slot)),
+            (None, true, _, _, _) => Some(RadialAction::Insert),
+            (None, false, Some(action), _, _) => Some(action),
+            (None, false, None, true, _) => Some(RadialAction::Close),
+            (None, false, None, false, true) => Some(RadialAction::TapSwap),
+            (None, false, None, false, false) => None,
         }
     }
 
@@ -274,6 +301,8 @@ impl State {
     fn forget_radial(&mut self) {
         self.radial = None;
         self.radial_pick = None;
+        self.radial_insert = false;
+        self.radial_cycle = None;
         self.radial_close = false;
         self.radial_tap = false;
     }
@@ -326,6 +355,19 @@ impl Hooks for Mod {
         registrar.register_key_mapping(
             KeyRegistration::new(SWAP_KEY_ID, SWAP_KEY_DEFAULT)
                 .label("key.toolbelt.open")
+                .category("key.toolbelt.category"),
+        );
+        // Upstream's cycle keys (`key.toolbelt.cycle.left`/`cycle.right`):
+        // upstream registers both unbound, so this port binds comma/period
+        // (rebindable) and acts on them while the wheel is open.
+        registrar.register_key_mapping(
+            KeyRegistration::new(CYCLE_LEFT_KEY_ID, CYCLE_LEFT_KEY_DEFAULT)
+                .label("key.toolbelt.cycle.left")
+                .category("key.toolbelt.category"),
+        );
+        registrar.register_key_mapping(
+            KeyRegistration::new(CYCLE_RIGHT_KEY_ID, CYCLE_RIGHT_KEY_DEFAULT)
+                .label("key.toolbelt.cycle.right")
                 .category("key.toolbelt.category"),
         );
     }
@@ -391,12 +433,54 @@ impl Hooks for Mod {
             RadialAction::Pick(slot) => {
                 let _ = host.send_chat(&pick_command(slot));
             }
+            RadialAction::Insert => {
+                let _ = host.send_chat(INSERT_COMMAND);
+            }
+            RadialAction::CycleNext => {
+                let _ = host.send_chat(CYCLE_NEXT_COMMAND);
+            }
+            RadialAction::CyclePrev => {
+                let _ = host.send_chat(CYCLE_PREV_COMMAND);
+            }
             RadialAction::TapSwap => {
                 let _ = host.send_chat(SWAP_COMMAND);
             }
             RadialAction::Close => {}
         }
         host.mod_screen_close(ROOT);
+    }
+
+    /// A cycle key pressed while the wheel is open: queue that direction's
+    /// direct exchange for the client tick (the press-model equivalent of
+    /// upstream's hover-plus-release; the 0.2.8 gate deviation). The bound
+    /// keys are read back with `mod_key`, as the swap key's are. A held
+    /// cycle key's auto-repeat would queue once per repeat event — the
+    /// queue is one slot, and the tick drains it, so repeats collapse to
+    /// the exchanges the ticks actually send.
+    fn screen_key_pressed_pre(
+        &self,
+        host: &dyn ClientHost,
+        event: &mut ScreenKeyPressedPreEvent<'_>,
+    ) -> Flow {
+        if host.mod_screen() != Some(ROOT) || event.repeat {
+            return Flow::Continue;
+        }
+        let left = host.mod_key(ROOT, CYCLE_LEFT_KEY_ID).map(|(key, _)| key);
+        let right = host.mod_key(ROOT, CYCLE_RIGHT_KEY_ID).map(|(key, _)| key);
+        let action = if left.as_deref() == Some(event.key) {
+            Some(RadialAction::CyclePrev)
+        } else if right.as_deref() == Some(event.key) {
+            Some(RadialAction::CycleNext)
+        } else {
+            None
+        };
+        match action {
+            Some(action) => {
+                locked(&self.state).queue_radial_cycle(action);
+                Flow::Cancel
+            }
+            None => Flow::Continue,
+        }
     }
 
     /// The open key let go while the wheel is open: queue the retained
@@ -446,7 +530,9 @@ impl Hooks for Mod {
             return Flow::Continue;
         }
         let centre = [radial.size[0] / 2.0, radial.size[1] / 2.0];
-        match sector_at(event.screen.mouse, centre, radial.slots) {
+        // The wheel has one sector per belt slot plus the insert sector last.
+        match sector_at(event.screen.mouse, centre, radial.slots + 1) {
+            Some(sector) if sector == radial.slots => state.radial_insert = true,
             Some(slot) => state.radial_pick = Some(slot),
             None => state.radial_close = true,
         }
@@ -467,22 +553,32 @@ impl Hooks for Mod {
         // held; the belt may sit in any main-inventory slot.
         let stacks = read_local_belt_slots(host);
         let count = stacks.len();
+        // One sector per belt slot, plus the insert sector always shown last
+        // (the 0.2.8 gate deviation: this port shows every slot, so the
+        // insert action stays reachable even with an empty hand, where it
+        // then swaps nothing server-side).
+        let sectors = count + 1;
         let draw = &mut *event.draw;
         let size = draw.size();
         let centre = [size[0] / 2.0, size[1] / 2.0];
-        let hovered = sector_at(event.screen.mouse, centre, count);
+        let hovered = sector_at(event.screen.mouse, centre, sectors);
         let mut state = locked(&self.state);
         let Some(radial) = state.radial.as_mut() else {
             return;
         };
         radial.size = size;
-        if radial.buttons.len() != count {
+        if radial.buttons.len() != sectors {
             radial.widgets = Widgets::new();
-            radial.buttons = (0..count)
+            radial.buttons = (0..sectors)
                 .map(|index| {
+                    let label = if index == count {
+                        "+".to_owned()
+                    } else {
+                        index.to_string()
+                    };
                     radial.widgets.add_button(Button::new(
                         [0.0, 0.0, RADIAL_ANCHOR_EDGE, RADIAL_ANCHOR_EDGE],
-                        Text::literal(index.to_string()),
+                        Text::literal(label),
                     ))
                 })
                 .collect();
@@ -490,7 +586,7 @@ impl Hooks for Mod {
         }
         draw.fill([0.0, 0.0, size[0], size[1]], RADIAL_DIM);
         for (index, button) in radial.buttons.iter().enumerate() {
-            let at = sector_center(index, count, centre);
+            let at = sector_center(index, sectors, centre);
             if let Some(button) = radial.widgets.button_mut(*button) {
                 button.rect = [
                     at[0] - RADIAL_ANCHOR_EDGE / 2.0,
@@ -504,7 +600,7 @@ impl Hooks for Mod {
             return;
         }
         for (index, stack) in stacks.iter().enumerate() {
-            let at = sector_center(index, count, centre);
+            let at = sector_center(index, sectors, centre);
             let colour = if hovered == Some(index) {
                 RADIAL_TILE_HOVER
             } else {
@@ -541,6 +637,31 @@ impl Hooks for Mod {
                 true,
             );
         }
+        // The insert sector, always the last one: a `+` tile (upstream's
+        // insert item shows the held stack's icon; the plus keeps the sector
+        // readable with an empty hand, where insert must swap nothing).
+        let at = sector_center(count, sectors, centre);
+        let colour = if hovered == Some(count) {
+            RADIAL_TILE_HOVER
+        } else {
+            RADIAL_TILE
+        };
+        draw.fill(
+            [
+                at[0] - RADIAL_TILE_EDGE / 2.0,
+                at[1] - RADIAL_TILE_EDGE / 2.0,
+                RADIAL_TILE_EDGE,
+                RADIAL_TILE_EDGE,
+            ],
+            colour,
+        );
+        let plus_width = draw.text_width("+");
+        draw.text(
+            "+",
+            [at[0] - plus_width / 2.0, at[1] - 4.0],
+            RADIAL_LABEL,
+            true,
+        );
         let title_width = draw.text_width(TITLE);
         draw.text(
             TITLE,
@@ -712,6 +833,13 @@ impl Hooks for Mod {
         event
             .commands
             .push(Command::op(&format!("{ROOT} pick <slot:integer>"), 0));
+        event.commands.push(Command::op(&format!("{ROOT} insert"), 0));
+        event
+            .commands
+            .push(Command::op(&format!("{ROOT} cycle next"), 0));
+        event
+            .commands
+            .push(Command::op(&format!("{ROOT} cycle prev"), 0));
     }
 
     /// Runs a `/toolbelt` usage for the player who typed it. The dispatcher has
@@ -745,8 +873,12 @@ impl Hooks for Mod {
             }
             Action::Put { item, count } => vec![put(host, player, &item, count)],
             Action::Take { slot, count } => vec![take(host, player, slot, count)],
-            Action::Swap => vec![swap_with_slot(host, player, 0)],
-            Action::Pick { slot } => vec![swap_with_slot(host, player, slot)],
+            Action::Swap => vec![swap_with_slot(host, player, 0, &self.state)],
+            Action::Pick { slot } => vec![swap_with_slot(host, player, slot, &self.state)],
+            Action::Insert => vec![insert_held(host, player, &self.state)],
+            Action::Cycle { direction } => {
+                vec![cycle_held(host, player, &self.state, direction)]
+            }
         };
         for line in lines {
             let _ = player.tell(host, Text::literal(line));
@@ -769,11 +901,16 @@ impl Mod {
             return;
         }
         let mut widgets = Widgets::new();
-        let buttons = (0..count)
+        let buttons = (0..count + 1)
             .map(|index| {
+                let label = if index == count {
+                    "+".to_owned()
+                } else {
+                    index.to_string()
+                };
                 widgets.add_button(Button::new(
                     [0.0, 0.0, RADIAL_ANCHOR_EDGE, RADIAL_ANCHOR_EDGE],
-                    Text::literal(index.to_string()),
+                    Text::literal(label),
                 ))
             })
             .collect();
@@ -785,6 +922,8 @@ impl Mod {
             slots: count,
         });
         state.radial_pick = None;
+        state.radial_insert = false;
+        state.radial_cycle = None;
         state.radial_close = false;
         state.radial_tap = false;
     }
@@ -1419,6 +1558,8 @@ enum Action {
     Take { slot: usize, count: u32 },
     Swap,
     Pick { slot: usize },
+    Insert,
+    Cycle { direction: CycleDirection },
 }
 
 /// The item argument of a `/toolbelt` usage, from the dispatcher's parsed value.
@@ -1453,6 +1594,15 @@ fn action_of(invocation: &CommandInvocation, host: &dyn mod_api::Host) -> Option
                 _ => return None,
             };
             Some(Action::Pick { slot })
+        }
+        Some("insert") => Some(Action::Insert),
+        Some("cycle") => {
+            let direction = match invocation.literals.get(2).map(String::as_str) {
+                Some("next") => CycleDirection::Next,
+                Some("prev") => CycleDirection::Previous,
+                _ => return None,
+            };
+            Some(Action::Cycle { direction })
         }
         Some("help") | None => Some(Action::Help),
         Some("put") => {
@@ -1617,7 +1767,12 @@ fn take(host: &mut dyn ServerHost, player: PlayerRef, slot: usize, count: u32) -
 /// in the main hand is the selected slot itself, so it cannot be the swap's
 /// other side. The belt write lands first; a refused hand write restores the
 /// belt, so the two stacks are never duplicated or lost.
-fn swap_with_slot(host: &mut dyn ServerHost, player: PlayerRef, slot: usize) -> String {
+fn swap_with_slot(
+    host: &mut dyn ServerHost,
+    player: PlayerRef,
+    slot: usize,
+    state: &Mutex<State>,
+) -> String {
     let held_slot = held_slot(host, player);
     let Some((belt_index, belt)) = player
         .inventory_slots(&*host)
@@ -1674,6 +1829,8 @@ fn swap_with_slot(host: &mut dyn ServerHost, player: PlayerRef, slot: usize) -> 
                 let _ = write_at(host, &place, belt);
                 return "The belt could not be saved; nothing was moved.".to_owned();
             }
+            // Remember the traded slot: a cycle key continues from here.
+            locked(state).last_traded.insert(player.uuid(), slot);
             match (&held, &stored) {
                 (Some(held), Some(stored)) => format!(
                     "Swapped {} with {} in belt slot {slot}.",
@@ -1690,6 +1847,98 @@ fn swap_with_slot(host: &mut dyn ServerHost, player: PlayerRef, slot: usize) -> 
             }
         }
     }
+}
+
+/// The belt a swap-family action trades with: the one in the main inventory
+/// (not the main hand — the selected slot cannot be the other side), with its
+/// inventory index. `None` when the player carries no belt there.
+fn find_swap_belt(
+    host: &mut dyn ServerHost,
+    player: PlayerRef,
+) -> Option<(u32, ItemStack)> {
+    let held_slot = held_slot(host, player);
+    player
+        .inventory_slots(&*host)
+        .unwrap_or_default()
+        .into_iter()
+        .find(|(slot, stack)| {
+            *slot as usize != held_slot && place_of(*slot).is_some() && is_belt(&*host, stack)
+        })
+}
+
+/// `/toolbelt insert` (the radial's insert sector, upstream's slot -1): the
+/// held stack goes into the first empty belt slot, occupied slots untouched.
+/// An empty hand, a refused stack or a full belt moves nothing. The belt
+/// write lands first; a refused hand write restores the belt. The landed
+/// slot is remembered as the last traded, like a swap's.
+fn insert_held(host: &mut dyn ServerHost, player: PlayerRef, state: &Mutex<State>) -> String {
+    let Some((belt_index, belt)) = find_swap_belt(host, player) else {
+        return "No belt in your inventory to insert into.".to_owned();
+    };
+    let Some(belt_place) = place_of(belt_index) else {
+        return "No belt in your inventory to insert into.".to_owned();
+    };
+    let held = hand_item(host, player, Hand::Main).filter(|stack| stack.count() > 0);
+    let Some(held) = held else {
+        return "Your hand is empty; nothing inserted.".to_owned();
+    };
+    let size = belt_size(&belt);
+    let mut slots = read_slots(&*host, &belt, size);
+    let occupied: Vec<bool> = slots.iter().map(Option::is_some).collect();
+    let Some(target) = insert_target(&occupied) else {
+        return "The belt is full; nothing inserted.".to_owned();
+    };
+    let held_desc = describe(host, &held);
+    if pick_decision(Some(&held_desc), None) == SwapDecision::HeldRefused {
+        let item = held.item().id(&*host);
+        return if item == BELT_ITEM {
+            "Move the belt off your main hand to insert into it.".to_owned()
+        } else {
+            format!("The belt does not take {item}.")
+        };
+    }
+    let item = held.item().id(&*host);
+    if let Some(slot) = slots.get_mut(target) {
+        *slot = Some(held);
+    }
+    let Some(built) = with_contents(&*host, &belt, size, &slots) else {
+        return "The belt could not be saved; nothing was moved.".to_owned();
+    };
+    let place = ItemPlace::PlayerSlot {
+        player: player.uuid(),
+        slot: belt_place,
+    };
+    if !write_at(host, &place, built) {
+        return "The belt could not be saved; nothing was moved.".to_owned();
+    }
+    if !set_hand(host, player, Hand::Main, None) {
+        let _ = write_at(host, &place, belt);
+        return "The belt could not be saved; nothing was moved.".to_owned();
+    }
+    locked(state).last_traded.insert(player.uuid(), target);
+    format!("Inserted {item} into belt slot {target}.")
+}
+
+/// `/toolbelt cycle next|prev` (the cycle keys): resolve the next occupied
+/// belt slot from the last traded one (wraparound, empty slots skipped) and
+/// trade the held stack with it, exactly like a radial pick of that slot.
+fn cycle_held(
+    host: &mut dyn ServerHost,
+    player: PlayerRef,
+    state: &Mutex<State>,
+    direction: CycleDirection,
+) -> String {
+    let Some((_, belt)) = find_swap_belt(host, player) else {
+        return "No belt in your inventory to cycle.".to_owned();
+    };
+    let size = belt_size(&belt);
+    let slots = read_slots(&*host, &belt, size);
+    let occupied: Vec<bool> = slots.iter().map(Option::is_some).collect();
+    let current = locked(state).last_traded.get(&player.uuid()).copied();
+    let Some(target) = cycle_target(&occupied, current, direction) else {
+        return "No occupied belt slot to cycle to.".to_owned();
+    };
+    swap_with_slot(host, player, target, state)
 }
 
 #[cfg(test)]
@@ -1855,6 +2104,51 @@ mod tests {
             state.take_radial_action(),
             None,
             "a wheel closed by Escape forgets its queued tap"
+        );
+    }
+
+    #[test]
+    fn a_cycle_key_queues_its_exchange_once_and_loses_to_a_sector_pick() {
+        let mut state = State::default();
+        state.queue_radial_cycle(RadialAction::CycleNext);
+        assert_eq!(
+            state.take_radial_action(),
+            Some(RadialAction::CycleNext),
+            "a cycle press queues the next-occupied exchange"
+        );
+        assert_eq!(
+            state.take_radial_action(),
+            None,
+            "and it is only sent once (the tick that closes the wheel)"
+        );
+        state.queue_radial_cycle(RadialAction::CyclePrev);
+        state.radial_insert = true;
+        assert_eq!(
+            state.take_radial_action(),
+            Some(RadialAction::Insert),
+            "an insert sector press queued in the same tick wins over the cycle"
+        );
+        state.queue_radial_cycle(RadialAction::CycleNext);
+        state.forget_radial();
+        assert_eq!(
+            state.take_radial_action(),
+            None,
+            "a wheel closed by Escape forgets its queued cycle"
+        );
+    }
+
+    #[test]
+    fn the_last_traded_slot_is_remembered_per_player() {
+        let mut state = State::default();
+        state.last_traded.insert(7, 2);
+        state.last_traded.insert(9, 0);
+        assert_eq!(state.last_traded.get(&7), Some(&2));
+        assert_eq!(state.last_traded.get(&9), Some(&0));
+        state.forget_radial();
+        assert_eq!(
+            state.last_traded.get(&7),
+            Some(&2),
+            "closing the wheel does not forget where a later cycle continues from"
         );
     }
 }

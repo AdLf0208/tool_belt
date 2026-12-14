@@ -47,9 +47,17 @@
 #      the tinted model — strongly-red icon pixels the plain belt's frame has
 #      none of, read from the screenshots after the run.
 #      SELFTEST=1 inverts the dyed colour in this leg (after every prior leg).
+#  17. the radial remainder (runs after leg 14, before the recipe legs):
+#     the cycle keys (comma/period while the wheel is open) exchange the
+#     held stack with the next/previous OCCUPIED belt slot with wraparound,
+#     skipping an empty slot (parsed held stack + exact readout each way);
+#     the insert sector (the wheel's last sector) puts the held stack in
+#     the first empty slot leaving occupied slots untouched, and with an
+#     empty hand swaps nothing. SELFTEST inverts at the end of this leg.
 #
-# SELFTEST=1 inverts in leg 16 below (after every prior leg has run green
-# in the same run): it proves the assertions are not vacuous.
+# SELFTEST=1 inverts in leg 17 below (after every prior leg has run green
+# in the same run): it proves the assertions are not vacuous. The dyed
+# leg's own SELFTEST inversion then never runs in a selftest run.
 set -euo pipefail
 trap 'echo "FAILED at line $LINENO: $BASH_COMMAND" >&2' ERR
 
@@ -149,12 +157,12 @@ echo "readout: $line"
 echo "$line" | grep -q "size=2" || fail "a new belt is not size 2: $line"
 [ "$(belt_slots)" = 0 ] || fail "a new belt is not empty: $line"
 
-say "/toolbelt help lists its seven usages"
+say "/toolbelt help lists its ten usages"
 ctl chat "/toolbelt help" >/dev/null
 ctl wait 4
-help_lines=$(ctl messages 8 | jq -r '.chat[]' | grep -c '^/toolbelt ' || true)
+help_lines=$(ctl messages 12 | jq -r '.chat[]' | grep -c '^/toolbelt ' || true)
 echo "help lists: $help_lines usages"
-[ "$help_lines" = 7 ] || fail "/toolbelt help did not list seven usages (got $help_lines)"
+[ "$help_lines" = 10 ] || fail "/toolbelt help did not list ten usages (got $help_lines)"
 
 say "put and take a tool"
 ctl chat "/toolbelt put minecraft:iron_pickaxe 1" >/dev/null
@@ -511,7 +519,7 @@ echo "  radial slot-1 anchor centre (parsed ui bounds): $PT1"
 RADIAL_DIR=${TOOLBELT_RADIAL_PNG_DIR:-/tmp/opencode/toolbelt-radialmenu}
 mkdir -p "$RADIAL_DIR"
 ctl screenshot "$RADIAL_DIR/radial-open.png" >/dev/null 2>&1 || fail "the radial open screenshot did not run"
-echo "  radial screenshot: $RADIAL_DIR/radial-open.png (expect a wheel: slot 0 pickaxe icon, slot 1 axe icon, Tool Belt hub, matching the parsed readout above)"
+echo "  radial screenshot: $RADIAL_DIR/radial-open.png (expect a wheel: slot 0 pickaxe icon, slot 1 axe icon, insert '+' tile, Tool Belt hub, matching the parsed readout above)"
 ctl click-at $PT1 >/dev/null || fail "the radial sector-1 click failed"
 ctl wait 8 >/dev/null
 ctl key r up >/dev/null 2>&1 || true
@@ -600,8 +608,201 @@ line=$(info)
 echo "readout after the radial cancel: $line"
 [ "$line" = "$before" ] || fail "Escape-cancel changed the belt: '$before' -> '$line'"
 
-# SELFTEST=1 inverts in the dyed leg below (after every prior leg, this one
-# included, has run green in the same run).
+# SELFTEST=1 inverts at the end of the radial-remainder leg below (after
+# every prior leg, this one included, has run green in the same run); the
+# dyed leg's own inversion is then unreachable in a selftest run.
+
+say "radial remainder: cycle keys walk occupied slots with wraparound, insert sector fills the first empty slot"
+# Setup: anvil-upgrade a belt to nine slots (the proven driver, run again in
+# its own leg below), then hold exactly pickaxe slot 0 / shovel slot 2 with
+# slot 1 empty, so a cycle that lands on slot 1 is visibly wrong. A chat
+# pick of slot 2 first sets the tracked last-traded slot, so every cycle
+# below has a known start whatever earlier legs traded.
+ctl command "effect give @s minecraft:resistance 9999 255" >/dev/null
+ctl command "execute in minecraft:the_end run setblock 2 64 0 minecraft:anvil" >/dev/null
+ctl wait 3
+python3 "$PORT/tools/anvil_check.py" "$SOCK" "$CTL" 2 64 0 \
+    || fail "the anvil upgrade did not seed a nine-slot belt for the cycle leg"
+ctl command "gamemode creative @s" >/dev/null
+ctl wait 3
+ctl give minecraft:iron_axe 1 >/dev/null
+ctl give minecraft:iron_shovel 1 >/dev/null
+ctl wait 4
+select_belt
+before=$(info)
+echo "readout after the anvil seed: $before"
+[ "$before" = "toolbelt:belt size=9 slots=1/9 contents=[0:minecraft:iron_pickaxe(1)]" ] \
+    || fail "the anvil belt is not size 9 holding exactly the pickaxe: $before"
+ctl chat "/toolbelt put minecraft:iron_axe 1" >/dev/null
+ctl wait 4
+ctl chat "/toolbelt put minecraft:iron_shovel 1" >/dev/null
+ctl wait 4
+ctl chat "/toolbelt take 1" >/dev/null
+ctl wait 4
+select_belt
+before=$(info)
+echo "readout before the cycle gestures: $before"
+[ "$before" = "toolbelt:belt size=9 slots=2/9 contents=[0:minecraft:iron_pickaxe(1),2:minecraft:iron_shovel(1)]" ] \
+    || fail "the belt before the cycle gestures is not exactly pickaxe slot 0 + shovel slot 2: $before"
+ctl select minecraft:iron_axe >/dev/null
+ctl wait 3
+held_now=$(ctl inventory | jq -r '.held.item // empty')
+echo "held before the setting pick: $held_now"
+[ "$held_now" = "minecraft:iron_axe" ] || fail "the axe is not held before the setting pick: $held_now"
+ctl chat "/toolbelt pick 2" >/dev/null
+ctl wait 5
+held_now=$(ctl inventory | jq -r '.held.item // empty')
+echo "held after the setting pick: $held_now"
+[ "$held_now" = "minecraft:iron_shovel" ] || fail "the setting pick of slot 2 did not make the held stack the shovel: $held_now"
+select_belt
+line=$(info)
+echo "readout after the setting pick: $line"
+[ "$line" = "toolbelt:belt size=9 slots=2/9 contents=[0:minecraft:iron_pickaxe(1),2:minecraft:iron_axe(1)]" ] \
+    || fail "the setting pick did not put exactly the axe in slot 2: $line"
+cycle_with_key() { # key-name -> parsed held stack after the gesture
+    ctl key r down >/dev/null || fail "ctl key r down (cycle) was refused"
+    ctl wait 15 >/dev/null
+    screen_now=$(ctl state | jq -r '.screen // ""')
+    echo "screen with the wheel open (cycle $1): $screen_now" >&2
+    [ "$screen_now" = "mod" ] || fail "the radial wheel did not open for the cycle key (screen=$screen_now)"
+    ctl key "$1" tap >/dev/null || fail "ctl key $1 tap was refused"
+    ctl wait 10 >/dev/null
+    ctl key r up >/dev/null 2>&1 || true
+    ctl wait 5 >/dev/null
+    screen_now=$(ctl state | jq -r '.screen // ""')
+    echo "screen after the cycle key $1: $screen_now" >&2
+    [ "$screen_now" != "mod" ] || fail "the radial wheel stayed open after the cycle key $1"
+    ctl inventory | jq -r '.held.item // empty'
+}
+# Next from slot 2 wraps to slot 0: held shovel <-> slot 0 pickaxe.
+ctl select minecraft:iron_shovel >/dev/null
+ctl wait 3
+held_now=$(cycle_with_key key.keyboard.period)
+echo "held after cycle next (wrap 2->0): $held_now"
+[ "$held_now" = "minecraft:iron_pickaxe" ] || fail "cycle next from slot 2 did not wrap to slot 0's pickaxe: $held_now"
+select_belt
+line=$(info)
+echo "readout after cycle next (wrap 2->0): $line"
+[ "$line" = "toolbelt:belt size=9 slots=2/9 contents=[0:minecraft:iron_shovel(1),2:minecraft:iron_axe(1)]" ] \
+    || fail "cycle next wrap did not put exactly the shovel in slot 0: $line"
+# Next from slot 0 skips the empty slot 1 to slot 2: held pickaxe <-> axe.
+ctl select minecraft:iron_pickaxe >/dev/null
+ctl wait 3
+held_now=$(cycle_with_key key.keyboard.period)
+echo "held after cycle next (0->2 over empty 1): $held_now"
+[ "$held_now" = "minecraft:iron_axe" ] || fail "cycle next from slot 0 did not skip empty slot 1 to slot 2's axe: $held_now"
+select_belt
+line=$(info)
+echo "readout after cycle next (0->2 over empty 1): $line"
+[ "$line" = "toolbelt:belt size=9 slots=2/9 contents=[0:minecraft:iron_shovel(1),2:minecraft:iron_pickaxe(1)]" ] \
+    || fail "cycle next skip did not put exactly the pickaxe in slot 2: $line"
+# Previous from slot 2 returns to slot 0: held axe <-> shovel.
+ctl select minecraft:iron_axe >/dev/null
+ctl wait 3
+held_now=$(cycle_with_key key.keyboard.comma)
+echo "held after cycle prev (2->0): $held_now"
+[ "$held_now" = "minecraft:iron_shovel" ] || fail "cycle prev from slot 2 did not return to slot 0's shovel: $held_now"
+select_belt
+line=$(info)
+echo "readout after cycle prev (2->0): $line"
+[ "$line" = "toolbelt:belt size=9 slots=2/9 contents=[0:minecraft:iron_axe(1),2:minecraft:iron_pickaxe(1)]" ] \
+    || fail "cycle prev did not put exactly the axe in slot 0: $line"
+# Previous from slot 0 wraps to slot 2: held shovel <-> pickaxe.
+ctl select minecraft:iron_shovel >/dev/null
+ctl wait 3
+held_now=$(cycle_with_key key.keyboard.comma)
+echo "held after cycle prev (wrap 0->2): $held_now"
+[ "$held_now" = "minecraft:iron_pickaxe" ] || fail "cycle prev from slot 0 did not wrap to slot 2's pickaxe: $held_now"
+select_belt
+line=$(info)
+echo "readout after cycle prev (wrap 0->2): $line"
+[ "$line" = "toolbelt:belt size=9 slots=2/9 contents=[0:minecraft:iron_axe(1),2:minecraft:iron_shovel(1)]" ] \
+    || fail "cycle prev wrap did not put exactly the shovel in slot 2: $line"
+say "insert sector: the held stack lands in the first empty slot, occupied slots untouched"
+radial_anchor_plus() { # -> "X Y" GUI px of the insert-sector anchor, or empty
+    jq -r '[.widgets[]? | select(.label == "+") | (.bounds | if type == "array" then "\((.[0] + .[2] / 2) | floor) \(((.[1] + .[3] / 2) | floor))" else "\((.x + .w / 2) | floor) \(((.y + .h / 2) | floor))" end)][0] // empty' <<<"$1"
+}
+open_wheel_for_insert() {
+    ctl select minecraft:iron_pickaxe >/dev/null 2>&1 || true
+    ctl wait 3 >/dev/null
+    ctl key r down >/dev/null || fail "ctl key r down (insert) was refused"
+    ctl wait 15 >/dev/null
+    screen_now=$(ctl state | jq -r '.screen // ""')
+    echo "screen with the wheel open (insert): $screen_now"
+    [ "$screen_now" = "mod" ] || fail "the radial wheel did not open for the insert sector (screen=$screen_now)"
+    PTPLUS=""
+    for attempt in 1 2 3 4 5 6; do
+        ui_r2=$(ctl ui)
+        PTPLUS=$(radial_anchor_plus "$ui_r2")
+        if [ -n "$PTPLUS" ]; then
+            break
+        fi
+        echo "  insert anchor parse attempt $attempt has no '+' anchor yet; waiting"
+        ctl wait 10 >/dev/null
+    done
+    echo "  radial widgets (parsed, insert): $(jq -c '[.widgets[]? | {id, label, bounds}]' <<<"$ui_r2")"
+    echo "  insert anchor centre (parsed ui bounds): $PTPLUS"
+    [ -n "$PTPLUS" ] || fail "no parsed insert-sector anchor in the wheel: $ui_r2"
+}
+open_wheel_for_insert
+ctl screenshot "$RADIAL_DIR/radial-insert.png" >/dev/null 2>&1 || fail "the insert wheel screenshot did not run"
+echo "  radial insert screenshot: $RADIAL_DIR/radial-insert.png (expect the wheel with the '+' insert tile last, matching the parsed readout)"
+ctl click-at $PTPLUS >/dev/null || fail "the insert sector click failed"
+ctl wait 8 >/dev/null
+ctl key r up >/dev/null 2>&1 || true
+ctl wait 5 >/dev/null
+held_now=$(ctl inventory | jq -r '.held.item // empty')
+echo "held after the insert: '${held_now:-none}'"
+[ -z "$held_now" ] || fail "the insert left a stack in hand: $held_now"
+select_belt
+line=$(info)
+echo "readout after the insert: $line"
+[ "$line" = "toolbelt:belt size=9 slots=3/9 contents=[0:minecraft:iron_axe(1),1:minecraft:iron_pickaxe(1),2:minecraft:iron_shovel(1)]" ] \
+    || fail "the insert did not put exactly the held pickaxe in the first empty slot 1 with occupied slots untouched: $line"
+say "insert sector control: an empty hand inserts nothing"
+ctl command "item replace entity @s hotbar.8 with minecraft:air 1" >/dev/null
+ctl select 9 >/dev/null
+ctl wait 3
+held_now=$(ctl inventory | jq -r '.held.item // empty')
+echo "held before the empty-hand insert: '${held_now:-none}'"
+[ -z "$held_now" ] || fail "the hand is not empty before the empty-hand insert: $held_now"
+select_belt
+before=$(info)
+echo "readout before the empty-hand insert: $before"
+ctl command "item replace entity @s hotbar.8 with minecraft:air 1" >/dev/null
+ctl select 9 >/dev/null
+ctl wait 3
+ctl key r down >/dev/null || fail "ctl key r down (empty-hand insert) was refused"
+ctl wait 15 >/dev/null
+screen_now=$(ctl state | jq -r '.screen // ""')
+echo "screen with the wheel open (empty-hand insert): $screen_now"
+[ "$screen_now" = "mod" ] || fail "the radial wheel did not open for the empty-hand insert (screen=$screen_now)"
+PTPLUS=""
+for attempt in 1 2 3 4 5 6; do
+    ui_r2=$(ctl ui)
+    PTPLUS=$(radial_anchor_plus "$ui_r2")
+    if [ -n "$PTPLUS" ]; then
+        break
+    fi
+    echo "  insert anchor parse attempt $attempt (empty hand) has no '+' anchor yet; waiting"
+    ctl wait 10 >/dev/null
+done
+[ -n "$PTPLUS" ] || fail "no parsed insert-sector anchor for the empty-hand insert: $ui_r2"
+ctl click-at $PTPLUS >/dev/null || fail "the empty-hand insert sector click failed"
+ctl wait 8 >/dev/null
+ctl key r up >/dev/null 2>&1 || true
+ctl wait 5 >/dev/null
+held_now=$(ctl inventory | jq -r '.held.item // empty')
+echo "held after the empty-hand insert: '${held_now:-none}'"
+[ -z "$held_now" ] || fail "the empty-hand insert put a stack in hand: $held_now"
+select_belt
+line=$(info)
+echo "readout after the empty-hand insert: $line"
+[ "$line" = "$before" ] || fail "the empty-hand insert changed the belt: '$before' -> '$line'"
+if [ "$SELFTEST" = 1 ]; then
+    [ "$held_now" = "minecraft:iron_shovel" ] \
+        || fail "SELFTEST: the empty-hand insert left the hand empty (observed held: '${held_now:-none}'), the insert check is alive"
+fi
 
 say "the carried recipes craft in a real crafting table"
 ctl command "clear @s" >/dev/null

@@ -85,25 +85,37 @@ def main():
         return int(found.group(1)) if found else None
 
     def fresh_anvil():
-        run("close")
-        wait(3)
-        run("setblock", x, y, z, "minecraft:air")
-        run("setblock", x, y, z, "minecraft:anvil")
-        wait(2)
-        # Stand beside it: the crafting leg (and the previous step) may have
-        # left the player elsewhere, and `interact` refuses a block out of reach.
-        run("command", f"tp @s {float(x) - 0.5} {y} {float(z) + 0.5}")
-        wait(2)
-        # An empty hotbar slot is selected: a belt in hand would open the belt
-        # menu on the right click instead of the anvil.
-        run("select", "5")
-        wait(1)
-        opened = run("interact", x, y, z)
-        wait(4)
-        if opened.get("screen") not in ("container", "station"):
-            raise SystemExit(f"the anvil did not open: {opened}")
-        if menu().get("station") != "Anvil":
-            raise SystemExit(f"the open menu is not the anvil station: {menu()}")
+        # The open itself is retried (harness timing only: a teleport whose
+        # arrival or facing has not settled makes `interact` refuse the block
+        # or open the wrong screen, seen twice in the radial-remainder slice
+        # at different steps). The station assertion is unchanged: no step
+        # proceeds until an anvil station is actually open.
+        last = None
+        for attempt in range(3):
+            run("close")
+            wait(3)
+            run("setblock", x, y, z, "minecraft:air")
+            run("setblock", x, y, z, "minecraft:anvil")
+            wait(2)
+            # Stand beside it: the crafting leg (and the previous step) may have
+            # left the player elsewhere, and `interact` refuses a block out of reach.
+            run("command", f"tp @s {float(x) - 0.5} {y} {float(z) + 0.5}")
+            wait(4)
+            # An empty hotbar slot is selected: a belt in hand would open the belt
+            # menu on the right click instead of the anvil.
+            run("select", "5")
+            wait(2)
+            # Face the block: `interact` raycasts, and the view direction is
+            # whatever earlier legs left behind (mouse-driven legs turn it).
+            run("look-at-block", x, y, z)
+            wait(2)
+            opened = run("interact", x, y, z)
+            wait(4)
+            if opened.get("screen") in ("container", "station") and menu().get("station") == "Anvil":
+                return
+            last = (opened, menu())
+            print(f"fresh anvil attempt {attempt + 1} did not open the station: {last}")
+        raise SystemExit(f"the anvil did not open: {last}")
 
     def offer(left, right):
         """Shift-click `left` and `right` into the anvil, then the result."""
