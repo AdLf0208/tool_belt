@@ -1414,6 +1414,132 @@ under SELFTEST, and every prior leg (dyed belt, radial pick, swap, recipes,
 anvil upgrades, tooltip) green in the same run. Wearing the belt remains
 blocked: re-gated at 7ec3f5b, no equip/client-readback surface has landed."
 
+## Server config family + wearing re-gate (0.2.9)
+
+Skills: superpowers/using-superpowers,writing-plans,test-driven-development,systematic-debugging,verification-before-completion; BeautifulRust/rust-best-practices
+
+### Wearing re-gate FIRST at 7ec3f5b (verdicts stand, same pin)
+
+No new pin since the radial slice, so the checklist was re-derived from
+`../_shared/evidence/toolbelt-radialremainder/wearing-regrep.txt` against the
+byte-identical 7ec3f5b surface (`../_shared/evidence/toolbelt-serverconfig/gate-grep.txt`):
+no slot registrar, `PlaceProvider`/`MenuSlotPlace::ModItem` storage-only,
+client readback main-only, no worn tick/renderer source. Verdicts re-pinned
+unchanged: wearing `blocked(no worn-belt equip/client-readback surface at
+7ec3f5b)`, worn tick/renderer `blocked(no worn-belt source)`, radial-from-worn
+`blocked(no client worn-belt readback)`. No wearing code landed.
+
+### Gate (upstream semantics corrected the brief's phrasing)
+
+Upstream `ConfigData.java`: server `whitelist`/`blacklist` default `[]`
+(:104/:108), `allowAllNonStackableItems` default **true** (:112), common
+`anvilUpgrading` default AUTO (:137, enabled = ON or AUTO-without-sewingkit
+:217-218). `isItemStackAllowed` (:249-267): whitelist forces in, blacklist
+forces out, else `allowAllNonStackableItems && maxStackSize == 1`. So the
+flag can never admit stone at either value — stone enters only via the
+whitelist; flag=false admits nothing by default. The brief's
+"allow-stackables" assertion was therefore implemented through its upstream
+route (whitelist), and the deviation is recorded in the gate log. Pin
+surface PRESENT (rangedpumps/bhc precedent, proven in game):
+`register_configs` + `ModConfig::new(ROOT, ConfigKind::Server, defaults)`,
+`config_loading`/`config_reloading` handing back `ConfigFile::text`.
+
+### What shipped
+
+- Pure rules in `src/runtime.rs`: `Policy` reshaped to upstream precedence
+  (whitelist > blacklist > `allow_all_non_stackable && max_stack <= 1`; this
+  port's hard belt/bundle/container refusal stands above the whitelist —
+  the nesting repair, recorded deviation); `ServerConfig` (the four keys)
+  with `policy()`/`anvil_enabled()` (AUTO = enabled, sewing kit absent),
+  `parse_config`/`format_config` (upstream key names, tolerant parse);
+  `pick_decision_with`/`swap_decision_with` under a configured policy.
+- Glue in `src/lib.rs`: registers `toolbelt-server.toml` (server kind, one
+  file carrying `anvilUpgrading` too — upstream keeps it common; deviation
+  recorded), parses it into `State::config` on loading/reloading, snapshots
+  the policy into every insert path (command put, off-hand click, swap/pick,
+  insert sector) and gates `anvil_update` on `anvil_enabled()`.
+
+### TDD — red, then green
+
+Tests first (reshaped Policy literals + whitelist-precedence, flag-off and
+config round-trip tests): forwarded red **15 compile errors**, TEST_EXIT:101
+(`unit-red.log`). Green: **39 passed**, TEST_EXIT:0 (`sdk-test-final.log`);
+clippy CLIPPY_EXIT:0; fmt FMT_EXIT:0. One unused-import warning fixed.
+
+### In game (offscreen, launcher-built 0.2.9 bytes, same run)
+
+- Phase 1 (defaults): the game-written `toolbelt-server.toml` under the
+  scratch home parses exact (`whitelist = []`, `blacklist = []`,
+  `allowAllNonStackableItems = true`, `anvilUpgrading = auto`), and a fresh
+  belt's stone put is refused byte-identical (readout
+  `toolbelt:belt size=2 slots=0/2 contents=[]` before and after, stone
+  count stays 64).
+- Phase 2 (rewritten + same world relaunched): `whitelist = ["minecraft:stone"]`,
+  `blacklist = ["minecraft:iron_pickaxe"]`,
+  `allowAllNonStackableItems = false`, `anvilUpgrading = off`. Then:
+  `/toolbelt put minecraft:stone 1` -> readout exactly
+  `slots=1/2 contents=[0:minecraft:stone(1)]`, stone count 64->63;
+  an unlisted axe put -> refused, readout byte-identical, axe count 1;
+  the blacklisted pickaxe put -> refused, readout byte-identical, count 1
+  (conjunctive with the flag-off denial; blacklist precedence itself is
+  unit-proven); a belt + pouch in a real anvil -> result `none`.
+- SELFTEST=1 inverts the configured expectation in this leg (moved from the
+  radial leg): `FAIL: SELFTEST: the whitelisted stone entered the belt
+  (observed readout: '...contents=[0:minecraft:stone(1)]'), the config check
+  is alive` + EXIT:1 (`e2e-selftest-0.2.9.log`).
+- Same default run PASS + EXIT:0 (`e2e-launcher-0.2.9.log`) with every prior
+  leg green: dyed (0xB02E26 exact), radial pick/cycle/insert, swap, recipes,
+  anvil 2->9 (twice), tooltip, control. Vision read-opened:
+  `radial-open.png` (pickaxe/axe/`+` tiles agreeing with the parsed
+  readout) and `dyed-belt.png` (red icon + `Dyed` line) agree; the config
+  leg itself makes no screenshot claim (parsed readouts only).
+- Harness defects (no assertion changed): the fresh-anvil open flaked once
+  more under load (teleport arrival) — waits lengthened in
+  `tools/anvil_check.py` and the config leg's anvil block; attempt kept as
+  `e2e-launcher-attempt1-anvilopen.log`. Not packed.
+
+### 0.2.9 ladder (evidence in `toolbelt-serverconfig/`)
+
+Queue at placement: 3/5 running, 0 waiting at dispatch; compiles forwarded
+bare-PATH, launcher/e2e scoped-local (forwarded attempts logged: launcher
+exit 7, e2e exit 127 path).
+
+| Step | Route | Result |
+|---|---|---|
+| unit (red) | forwarded | 15 compile errors, TEST_EXIT:101 (`unit-red.log`) |
+| unit / clippy / fmt | forwarded | 39 passed / CLIPPY_EXIT:0 / FMT_EXIT:0 |
+| build x2 | forwarded | BUILD_EXIT:0 both, byte-identical, 71,835 B |
+| check | forwarded | CHECK_EXIT:0, 0.2.9 native-1/7ec3f5b/e59da90 |
+| fits | forwarded | `7ec3f5b  made for` (full pin), FITS_EXIT:0 |
+| verify-sdk-package | local | 1/1 verified, VERIFY_EXIT:0 |
+| launcher build | forwarded exit 7 -> scoped-local override | `native-7ec3f5b-239d042c0751`, LAUNCHER_EXIT:0 |
+| e2e default | scoped-local | PASS + `EXIT:0` (`e2e-launcher-0.2.9.log`) |
+| e2e SELFTEST | scoped-local | FAIL + `EXIT:1` (`e2e-selftest-0.2.9.log`) |
+| gates | local | `check-slice.py --strict` exit 0; `check-e2e-logs.py --strict` exit 0 |
+
+The package: **71,835 B**, SHA-256
+`ec3b227eb6e0b221fca6182241866a59b81ac70f8a2b6640f67f7848f20cee41`, **38
+entries**, no packed `Cargo.lock`, `made_for
+7ec3f5b46c2cd06bff377e8080bffef3e7edff19` (new stamped handles include
+`hook:register_configs`/`config_loading`/`config_reloading` and the
+`Config`/`ConfigFile`/`ConfigKind` types). Supersedes 0.2.8 (68,638 B,
+SHA-256 `8679187ee460d60673a18993482332f726c18e5842fb961117505e5ee12394c3`).
+Held, not published by this slice.
+
+Changelog 0.2.9 for the publisher (verbatim):
+
+"The server config, upstream's keys in toolbelt-server.toml: whitelist and
+blacklist force items in and out of the belt (whitelist winning), the
+allowAllNonStackableItems flag gates the default rule, and anvilUpgrading
+off disables the anvil upgrade. Proven in game across a relaunch with the
+rewritten file: the defaults refuse stone byte-identical, whitelisting
+stone with the flag off admits exactly one stone (count dropping 64 to 63),
+an unlisted axe and the blacklisted pickaxe stay refused, and the anvil
+gives no result with upgrading off — inverted under SELFTEST, with every
+prior leg (dyed belt, radial cycle and insert, swap, recipes, anvil chain,
+tooltip) green in the same run. Wearing the belt remains blocked: re-gated
+at 7ec3f5b, no equip/client-readback surface has landed."
+
 ## Coverage — every family in the jar
 
 | Family (jar) | State | Where |
@@ -1430,12 +1556,12 @@ blocked: re-gated at 7ec3f5b, no equip/client-readback surface has landed."
 | sewing-kit upgrade recipes | not ported | needs `sewingkit`, not in the registry |
 | `key.toolbelt.open` swap key (slot-0 trade, both directions) | tested | 0.2.4 swap leg; re-proven at 0.2.6 in `e2e-launcher-0.2.6.log` both directions with exact readouts and the plain-stack differential (key release now routes through `screen_key_released_pre` + the tick poll while the wheel is open); runtime `swap_decision`/`swap_presses` unit tests |
 | full radial menu screen (pick any belt slot from the R-key wheel) | tested | 0.2.6 leg in `e2e-launcher-0.2.6.log`: `ctl key r down` opens the mod screen, clicking the parsed slot-1 anchor trades the held pickaxe for slot 1's axe with the exact readout (slot 0 kept), plain-stackable pick swaps nothing, Escape cancels, SELFTEST inverts; read-opened `radial-open.png` shows pickaxe/axe icons on tiles 0/1 over the `Tool Belt` hub agreeing with the parsed readout. 0.2.8 adds the Insert (-1) sector (always-shown last sector) and the `cycle.*` keys (comma/period direct exchange): cycle next/prev occupied wraparound skipping an empty slot, insert into the first empty slot with occupied slots untouched, empty-hand insert swaps nothing, SELFTEST inverts — exact parsed held stacks and readouts in `e2e-launcher-0.2.8.log`; occupied-only display remains a documented deviation (all slots shown) |
-| wearing the belt (Curios / own belt slot, `onWornTick`) | blocked(no worn-belt equip/client-readback surface at 7ec3f5b) | re-gated at 7ec3f5b in the dyed section and again first in the radial-remainder slice: no slot registration added (`hook:mod_slot_will_change` unchanged owner-called), `MenuSlotPlace.ModItem` backs contents not equipping, `PlayerRef::inventory` still main-only; gate logs `evidence/toolbelt-wearing/gate-grep.txt` (11cd443), `evidence/toolbelt-dyedbelt/gate-grep.txt` and `evidence/toolbelt-radialremainder/wearing-regrep.txt` (7ec3f5b) |
+| wearing the belt (Curios / own belt slot, `onWornTick`) | blocked(no worn-belt equip/client-readback surface at 7ec3f5b) | re-gated at 7ec3f5b in the dyed section and again first in the radial-remainder slice: no slot registration added (`hook:mod_slot_will_change` unchanged owner-called), `MenuSlotPlace.ModItem` backs contents not equipping, `PlayerRef::inventory` still main-only; gate logs `evidence/toolbelt-wearing/gate-grep.txt` (11cd443), `evidence/toolbelt-dyedbelt/gate-grep.txt`, `evidence/toolbelt-radialremainder/wearing-regrep.txt` and `evidence/toolbelt-serverconfig/gate-grep.txt` (7ec3f5b) |
 | `IItemInBelt` per-item tick | blocked(no worn-belt source) | upstream `tickAllSlots` has no consumer in the jar (no item implements `IItemInBelt`); `hook:player_tick_post` dispatch exists but `inventory_tick` enumerates no mod place |
 | dyed belt (dye component model override) | tested | 0.2.7 leg in `e2e-launcher-0.2.7.log`: belt + red dye crafts one `toolbelt:belt` with parsed `minecraft:dyed_color` exactly 11546150 (0xB02E26) and both ingredients consumed (belt + stone null control); read-opened `dyed-belt.png` shows the red-tinted belt icon in slot 7 with a `Dyed` tooltip line agreeing with the parsed component, plain belt brown with no Dyed line; SELFTEST inverts the colour (FAIL/EXIT:1). The 2.2.10 jar's missing dye recipe is recorded under Upstream defects fixed in the dyed section |
 | custom screen background, player-layer renderer | blocked(no worn-belt source) | `hook:register_entity_layers`/`register_layer_definitions` are catalogued at 11cd443 (client, no in-tree precedent) but upstream draws only for a found worn belt; screen background remains the native menu deviation |
 | tooltips (`text.toolbelt.tooltip`, `Upgrades: %s (%s slots)`) | tested | 0.2.5 `ItemPart::tooltip` leg in `e2e-launcher-0.2.5.log`: read-opened hover screenshots show `Upgrades: 7 (9 slots)` verbatim over the parsed size-9 belt, no belt line over a plain pickaxe, name-only over a plain diamond; cropped pixel differential belt 60,940 > diamond 42,196, inverted under SELFTEST (FAIL/EXIT:1); runtime `tooltip_args` unit test |
-| server config: whitelist/blacklist, `allowAllNonStackableItems`, `anvilUpgrading` | not ported | needs `config_files()`/settings; today the port behaves as the AUTO defaults without the sewing kit |
+| server config: whitelist/blacklist, `allowAllNonStackableItems`, `anvilUpgrading` | tested | 0.2.9 leg in `e2e-launcher-0.2.9.log`: game-written defaults (`[]`, `[]`, true, auto) refuse stone byte-identical; rewritten (whitelist stone, blacklist pickaxe, flag false, anvil off) across a relaunch admits exactly `[0:minecraft:stone(1)]` with count 64->63, refuses the unlisted axe and the blacklisted pickaxe byte-identical, and the anvil gives no result; SELFTEST inverts the configured stone expectation (FAIL/EXIT:1). One server file carries `anvilUpgrading` (upstream common; recorded deviation). Client-display keys (`showBeltOnPlayers`, `releaseToSwap`, `displayEmptySlots`, …) remain not ported (documented radial deviations stand) |
 | hopper/item-capability (`Capabilities.Item`) | not ported | nothing to attach it to without the worn belt |
 | sounds, particles, creative-tab membership | not ported | cosmetic; `give`/recipes are the tested paths |
 
@@ -1555,7 +1681,7 @@ instead of inserting one."*
 
 ## Files
 
-- `horizon-mod.toml` — the only manifest: `id = "toolbelt"`, `version = "0.2.8"`,
+- `horizon-mod.toml` — the only manifest: `id = "toolbelt"`, `version = "0.2.9"`,
   `api = "0.2"`, `side = "both"`, `[native]` pinned to `7ec3f5b` / `e59da90`.
 - `Cargo.toml` — one crate; the only dependency is `horizon-mod-api` from
   `.horizon/sdk/`.
@@ -1574,9 +1700,9 @@ instead of inserting one."*
 - `tools/e2e.sh`, `tools/craft_check.py`, `tools/anvil_check.py`,
   `tools/dye_check.py` — the in-game scenario and its recipe/menu drivers
   (they need a launcher-built game).
-- `toolbelt.hmod` — the delivered package, **68,638 B**, SHA-256
-  `8679187ee460d60673a18993482332f726c18e5842fb961117505e5ee12394c3`, 38 entries
-  (0.2.8 at `7ec3f5b`; supersedes the 0.2.7 line in the dyed section).
+- `toolbelt.hmod` — the delivered package, **71,835 B**, SHA-256
+  `ec3b227eb6e0b221fca6182241866a59b81ac70f8a2b6640f67f7848f20cee41`, 38 entries
+  (0.2.9 at `7ec3f5b`; supersedes the 0.2.8 line in the radialremainder section).
 - `FINDINGS.md`, `VALIDATION.md`, this file.
 - Evidence: `../_shared/evidence/toolbelt/` (`sdk-*.log`, `sdk-uses.json`,
   `sdk-sha256.txt`, `upgrade-test-red.log`, `sdk-fresh-clone.md` for determinism and
@@ -1615,18 +1741,20 @@ First, per the blocked-slice rule: re-gate wearing at the next pin before
 other work (watch for a mod-slot registrar, an equip surface for a mod place
 or body slot, and a client worn-belt readback; the gate logs in
 `evidence/toolbelt-wearing/gate-grep.txt` (11cd443),
-`evidence/toolbelt-dyedbelt/gate-grep.txt` and
-`evidence/toolbelt-radialremainder/wearing-regrep.txt` (7ec3f5b) are the
-checklist — `MenuSlotPlace.ModItem` contents-backing and `menu_slot_pickup`
-are the newest near-miss surfaces). The next landed slice after that re-gate
-is the server config family (Coverage row: whitelist/blacklist,
-`allowAllNonStackableItems`, `anvilUpgrading` — today the port behaves as the
-AUTO defaults without the sewing kit). It fits the tier (content + machines:
-the same insert engine gated by a config read instead of `Policy::default`).
-The in-game assertion that would prove it: with the config toggle written
-to allow stackables, `/toolbelt put minecraft:stone 1` changes the exact
-readout to contain the stone and the inventory count drops; with the
-default config the same put is refused byte-identical (the existing stone
-leg), inverted under `SELFTEST`. Gate the config surface first and report
-`blocked(<symbol>)` precisely if it is absent at that pin. Sewing-kit
-upgrades remain blocked on the `sewingkit` mod not being in the registry.
+`evidence/toolbelt-dyedbelt/gate-grep.txt`,
+`evidence/toolbelt-radialremainder/wearing-regrep.txt` and
+`evidence/toolbelt-serverconfig/gate-grep.txt` (7ec3f5b) are the checklist —
+`MenuSlotPlace.ModItem` contents-backing and `menu_slot_pickup` are the newest
+near-miss surfaces). The next landed slice after that re-gate is the
+occupied-only radial display (upstream's visibility rule: a slot item shows
+iff occupied or `displayEmptySlots`, and the insert item shows iff a stack
+is in hand and not every item is already visible —
+`RadialMenuScreen.java:229-236,264`; this port today shows every slot and
+always shows insert, the 0.2.6/0.2.8 deviations). It fits the tier (content
++ machines: the landed client screen generalised, ideally behind the
+client-display config keys gated first). The in-game assertion that would
+prove it: with a size-9 belt holding tools in slots 0 and 2 only and a tool
+in hand, the parsed wheel widgets are exactly slots 0, 2 and insert
+(labels read from `ctl ui`), picking slot 2 trades exactly, an empty hand
+hides the insert sector, inverted under `SELFTEST`. Sewing-kit upgrades
+remain blocked on the `sewingkit` mod not being in the registry.

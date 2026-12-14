@@ -46,7 +46,13 @@
 #      consumed (belt + stone crafts nothing), and hovering a dyed belt draws
 #      the tinted model — strongly-red icon pixels the plain belt's frame has
 #      none of, read from the screenshots after the run.
-#      SELFTEST=1 inverts the dyed colour in this leg (after every prior leg).
+#      SELFTEST=1 inverts in leg 18 below, not here.
+#  18. the server config: the game-written toolbelt-server.toml defaults
+#     refuse stone byte-identical; rewritten (whitelist stone, blacklist
+#     pickaxe, allowAllNonStackableItems=false, anvilUpgrading=off) and the
+#     same world relaunched, the stone enters exactly (count drops), an
+#     unlisted axe and the blacklisted pickaxe are refused, and the anvil
+#     gives no result. SELFTEST inverts the configured stone expectation.
 #  17. the radial remainder (runs after leg 14, before the recipe legs):
 #     the cycle keys (comma/period while the wheel is open) exchange the
 #     held stack with the next/previous OCCUPIED belt slot with wraparound,
@@ -55,9 +61,9 @@
 #     the first empty slot leaving occupied slots untouched, and with an
 #     empty hand swaps nothing. SELFTEST inverts at the end of this leg.
 #
-# SELFTEST=1 inverts in leg 17 below (after every prior leg has run green
+# SELFTEST=1 inverts in leg 18 below (after every prior leg has run green
 # in the same run): it proves the assertions are not vacuous. The dyed
-# leg's own SELFTEST inversion then never runs in a selftest run.
+# leg's own SELFTEST inversion was removed when the inversion moved here.
 set -euo pipefail
 trap 'echo "FAILED at line $LINENO: $BASH_COMMAND" >&2' ERR
 
@@ -799,10 +805,8 @@ select_belt
 line=$(info)
 echo "readout after the empty-hand insert: $line"
 [ "$line" = "$before" ] || fail "the empty-hand insert changed the belt: '$before' -> '$line'"
-if [ "$SELFTEST" = 1 ]; then
-    [ "$held_now" = "minecraft:iron_shovel" ] \
-        || fail "SELFTEST: the empty-hand insert left the hand empty (observed held: '${held_now:-none}'), the insert check is alive"
-fi
+# SELFTEST=1 no longer inverts here: the inversion moved to the server
+# config leg below (after every prior leg, this one included, green).
 
 say "the carried recipes craft in a real crafting table"
 ctl command "clear @s" >/dev/null
@@ -1036,14 +1040,122 @@ RED_PLAIN=$(red_px "$DYED_DIR/plain-belt.png")
 echo "  strongly-red pixels in the inventory region: dyed frame=$RED_DYED plain frame=$RED_PLAIN"
 [ "$RED_DYED" -gt "$RED_PLAIN" ] \
     || fail "the dyed belt hover frame has no more strongly-red pixels ($RED_DYED) than the plain belt's ($RED_PLAIN) — the tinted model was not drawn"
-# SELFTEST=1 inverts the dye assertion here, after every prior leg (radial
-# pick and tooltip included) has run green in the same run.
-if [ "$SELFTEST" = 1 ]; then
-    say "SELFTEST: the dyed belt's colour must be blue (it is red)"
-    [ "$DYED_RGB" = "3949738" ] \
-        || fail "SELFTEST: dyed belt colour is $DYED_RGB (0xB02E26, one red dye), the flipped blue expectation fails as it must in the dyed leg"
-fi
+# SELFTEST=1 no longer inverts here: the inversion moved to the server
+# config leg below (after every prior leg, this one included, green).
 echo "dyed PASS: belt + stone crafted nothing, belt + one red dye crafted one toolbelt:belt with parsed dyed_color exactly 0xB02E26 and both ingredients consumed, and the dyed belt's hover frame drew the tinted model (strongly-red pixels $RED_DYED vs the plain belt's $RED_PLAIN; the read-opened PNGs must show the red belt icon agreeing with the parsed component)"
+
+say "server config: written defaults refuse stone, rewritten settings across a relaunch admit only the whitelist"
+CFG_FILE=""
+for f in $(find "$SCRATCH" -name 'toolbelt-server.toml'); do CFG_FILE=$f; done
+[ -n "$CFG_FILE" ] || fail "no toolbelt-server.toml was written under $SCRATCH (config registration missing)"
+echo "  config file: $CFG_FILE"
+grep -E '^(whitelist|blacklist|allowAllNonStackableItems|anvilUpgrading) =' "$CFG_FILE" || true
+grep -qx 'whitelist = \[\]' "$CFG_FILE" || fail "the written default whitelist is not empty: $CFG_FILE"
+grep -qx 'blacklist = \[\]' "$CFG_FILE" || fail "the written default blacklist is not empty: $CFG_FILE"
+grep -qx 'allowAllNonStackableItems = true' "$CFG_FILE" || fail "the written default allowAllNonStackableItems is not true: $CFG_FILE"
+grep -qx 'anvilUpgrading = auto' "$CFG_FILE" || fail "the written default anvilUpgrading is not auto: $CFG_FILE"
+# Default config refuses stone byte-identical (fresh belt, exact readout).
+ctl command "clear @s" >/dev/null
+ctl command "item replace entity @s hotbar.0 with $BELT 1" >/dev/null
+ctl give minecraft:stone 64 >/dev/null
+ctl wait 4
+select_belt
+before=$(info)
+echo "readout before the default-config stone put: $before"
+[ "$before" = "toolbelt:belt size=2 slots=0/2 contents=[]" ] \
+    || fail "the belt before the default-config stone put is not exactly empty: $before"
+ctl chat "/toolbelt put minecraft:stone 1" >/dev/null
+ctl wait 4
+line=$(info)
+echo "readout after the default-config stone put: $line"
+[ "$line" = "$before" ] || fail "the default config admitted stone: '$before' -> '$line'"
+[ "$(count_item minecraft:stone)" = 64 ] || fail "the default-config stone put moved stone out of the inventory"
+# Rewrite the settings and relaunch the same world on the same game dir.
+ctl quit >/dev/null 2>&1 || true
+sleep 2
+sed -i 's/^whitelist = .*/whitelist = ["minecraft:stone"]/' "$CFG_FILE"
+sed -i 's/^blacklist = .*/blacklist = ["minecraft:iron_pickaxe"]/' "$CFG_FILE"
+sed -i 's/^allowAllNonStackableItems = .*/allowAllNonStackableItems = false/' "$CFG_FILE"
+sed -i 's/^anvilUpgrading = .*/anvilUpgrading = off/' "$CFG_FILE"
+echo "  rewritten settings:"
+grep -E '^(whitelist|blacklist|allowAllNonStackableItems|anvilUpgrading) =' "$CFG_FILE" || true
+rm -f "$SOCK"
+"$CTL" --socket "$SOCK" launch \
+    --game "$GAME" --world ToolBeltE2E --seed 20261109 --creative --offscreen --wait \
+    --game-dir "$SCRATCH/game" --resources "$RES"
+ctl wait-ready 180
+ctl command "execute in minecraft:the_end run tp @s 0.5 64 0.5" >/dev/null
+ctl wait 5
+ctl command "execute in minecraft:the_end run fill -8 63 -8 8 63 8 minecraft:stone" >/dev/null
+ctl command "execute in minecraft:the_end run fill -8 64 -8 8 72 8 minecraft:air" >/dev/null
+ctl wait 3
+ctl command "clear @s" >/dev/null
+ctl command "item replace entity @s hotbar.0 with $BELT 1" >/dev/null
+ctl give minecraft:stone 64 >/dev/null
+ctl give minecraft:iron_axe 1 >/dev/null
+ctl give minecraft:iron_pickaxe 1 >/dev/null
+ctl wait 5
+select_belt
+before=$(info)
+echo "readout before the configured stone put: $before"
+[ "$before" = "toolbelt:belt size=2 slots=0/2 contents=[]" ] \
+    || fail "the belt before the configured stone put is not exactly empty: $before"
+ctl chat "/toolbelt put minecraft:stone 1" >/dev/null
+ctl wait 4
+line=$(info)
+echo "readout after the configured stone put: $line"
+[ "$line" = "toolbelt:belt size=2 slots=1/2 contents=[0:minecraft:stone(1)]" ] \
+    || fail "the whitelisted stone did not enter the belt exactly: $line"
+[ "$(count_item minecraft:stone)" = 63 ] \
+    || fail "the configured stone put did not drop the stone count 64->63 (count=$(count_item minecraft:stone))"
+if [ "$SELFTEST" = 1 ]; then
+    [ "$line" != "toolbelt:belt size=2 slots=1/2 contents=[0:minecraft:stone(1)]" ] \
+        || fail "SELFTEST: the whitelisted stone entered the belt (observed readout: '$line'), the config check is alive"
+fi
+# allowAllNonStackableItems=false refuses an unlisted non-stackable...
+ctl chat "/toolbelt put minecraft:iron_axe 1" >/dev/null
+ctl wait 4
+line2=$(info)
+echo "readout after the flag-off axe put: $line2"
+[ "$line2" = "$line" ] || fail "allowAllNonStackableItems=false admitted the unlisted axe: '$line' -> '$line2'"
+[ "$(count_item minecraft:iron_axe)" = 1 ] || fail "the flag-off axe put moved the axe out of the inventory"
+# ...and the blacklisted pickaxe is refused too.
+ctl chat "/toolbelt put minecraft:iron_pickaxe 1" >/dev/null
+ctl wait 4
+line2=$(info)
+echo "readout after the blacklisted pickaxe put: $line2"
+[ "$line2" = "$line" ] || fail "the blacklisted pickaxe entered the belt: '$line' -> '$line2'"
+[ "$(count_item minecraft:iron_pickaxe)" = 1 ] || fail "the blacklisted pickaxe put moved the pickaxe out of the inventory"
+# anvilUpgrading=off: a belt and a pouch in a real anvil produce no result.
+ctl command "clear @s" >/dev/null
+ctl command "item replace entity @s hotbar.0 with $BELT 1" >/dev/null
+ctl command "item replace entity @s hotbar.1 with toolbelt:pouch 1" >/dev/null
+ctl command "execute in minecraft:the_end run setblock 2 64 0 minecraft:anvil" >/dev/null
+ctl wait 3
+ctl command "tp @s 1.5 64 0.5" >/dev/null
+ctl wait 12
+ctl select 5 >/dev/null
+ctl wait 2
+ctl look-at-block 2 64 0 >/dev/null
+ctl wait 4
+ctl interact 2 64 0 >/dev/null
+ctl wait 6
+station_now=$(ctl menu | jq -r '.station // ""')
+echo "  anvil station with anvilUpgrading=off: $station_now"
+[ "$station_now" = "Anvil" ] || fail "the anvil did not open as an Anvil station for the off control (station=$station_now)"
+belt_slot_id=$(ctl menu | jq -r '[.slots[]? | select(.stack.item == "toolbelt:belt" and .slot < 36) | .slot][0] // empty')
+pouch_slot_id=$(ctl menu | jq -r '[.slots[]? | select(.stack.item == "toolbelt:pouch" and .slot < 36) | .slot][0] // empty')
+echo "  anvil input slots (parsed): belt=$belt_slot_id pouch=$pouch_slot_id"
+[ -n "$belt_slot_id" ] && [ -n "$pouch_slot_id" ] || fail "could not parse the belt+pouch slots for the anvil-off control"
+ctl click-slot "$belt_slot_id" shift >/dev/null
+ctl wait 4
+ctl click-slot "$pouch_slot_id" shift >/dev/null
+ctl wait 4
+anvil_result=$(ctl menu | jq -r '.info.result // empty')
+echo "  anvil result with anvilUpgrading=off: '${anvil_result:-none}'"
+[ -z "$anvil_result" ] || fail "anvilUpgrading=off still produced an anvil result: $anvil_result"
+ctl close >/dev/null 2>&1 || true
+echo "config PASS: defaults refused stone byte-identical; whitelist=[stone] admitted exactly one stone (count 64->63) with allowAllNonStackableItems=false, the unlisted axe and blacklisted pickaxe stayed refused, and anvilUpgrading=off gave no anvil result"
 
 if [ -n "$CONTROL_GAME" ]; then
     say "control: the same world on a game without the package"
@@ -1066,4 +1178,4 @@ if [ -n "$CONTROL_GAME" ]; then
     echo "  without the package: /toolbelt answered nothing"
 fi
 
-echo "PASS: the belt stores tools, refuses stackables, overflow and container-bearing shulker boxes and bundles, shows them in its menu, gives one back on a click, takes an off-hand tool on a right-click by both click paths (right_click_block insert without opening the chest, use_item in the air), opens and refreshes its menu from a block click, sneak-extracts exactly through both paths, trades the held stack with belt slot 0 on the swap key in both directions while a plain stack swaps nothing, opens its radial wheel on the swap key and picks belt slot 1 from the screen (held becomes the axe, the pickaxe lands in slot 1 with slot 0 kept) while a plain stack picked from the screen swaps nothing and Escape cancels, keeps a tool in the belt when the inventory cannot take it, its belt and pouch recipes craft in a table, a belt with one red dye crafts the exact dyed_color 0xB02E26 tinted model while belt + stone crafts nothing, a pouch takes it from two to nine anvil slots at the jar's level costs, and its tooltip draws the Upgrades line over the size-9 belt (strictly larger box than a plain diamond's, verbatim wording read from the screenshots)"
+echo "PASS: the belt stores tools, refuses stackables, overflow and container-bearing shulker boxes and bundles, shows them in its menu, gives one back on a click, takes an off-hand tool on a right-click by both click paths (right_click_block insert without opening the chest, use_item in the air), opens and refreshes its menu from a block click, sneak-extracts exactly through both paths, trades the held stack with belt slot 0 on the swap key in both directions while a plain stack swaps nothing, opens its radial wheel on the swap key and picks belt slot 1 from the screen (held becomes the axe, the pickaxe lands in slot 1 with slot 0 kept) while a plain stack picked from the screen swaps nothing and Escape cancels, keeps a tool in the belt when the inventory cannot take it, its belt and pouch recipes craft in a table, a belt with one red dye crafts the exact dyed_color 0xB02E26 tinted model while belt + stone crafts nothing, a pouch takes it from two to nine anvil slots at the jar's level costs, and its tooltip draws the Upgrades line over the size-9 belt (strictly larger box than a plain diamond's, verbatim wording read from the screenshots), and its server config defaults refuse stone while a rewritten whitelist admits it exactly with the flag off, the blacklist refusing its pickaxe and anvilUpgrading=off giving no anvil result across a relaunch"

@@ -18,11 +18,13 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use mod_api::client::widgets::{Button, WidgetId, Widgets};
 use mod_api::{
     self, AnvilUpdateEvent, ClientHost, ClientTickPostEvent, Command, CommandArgumentValue,
+    Config as ModConfig, ConfigFile, ConfigKind, ConfigLoadingEvent, ConfigReloadingEvent,
     CommandInvocation, CommandSource, Component, ComponentTypesEvent, ENTITY_ITEMS, Flow, Hand,
     Hooks, HostSide, HostTransaction, InputKeyEvent, InteractionResult, ItemModelPropertyEvent,
     ItemPart, ItemPlace, ItemResource, ItemStack, KeyAction, KeyRegistration, MenuClickedEvent,
     MenuClosedEvent,
-    MenuReplace, PlayerRef, RegisterCommandsEvent, Registrar, RegistrationContext,
+    MenuReplace, PlayerRef, RegisterCommandsEvent, RegisterConfigsEvent, Registrar,
+    RegistrationContext,
     RightClickBlockEvent, RunModCommandEvent, ScreenClosingEvent, ScreenKeyReleasedPreEvent,
     ScreenKeyPressedPreEvent, ScreenMouseButtonPressedPreEvent, ScreenRenderPostEvent,
     ServerHost, ServerTickEvent,
@@ -33,10 +35,11 @@ use crate::runtime::{
     BELT_ITEM, BUNDLE_ITEM, BeltStack, CYCLE_LEFT_KEY_DEFAULT, CYCLE_LEFT_KEY_ID,
     CYCLE_NEXT_COMMAND, CYCLE_PREV_COMMAND, CYCLE_RIGHT_KEY_DEFAULT, CYCLE_RIGHT_KEY_ID,
     CycleDirection, DEFAULT_SIZE, DYED_COLOR_COMPONENT, HAS_CUSTOM_COLOR_PROPERTY, INSERT_COMMAND,
-    Insertion, POUCH_ITEM, Policy, SWAP_COMMAND, SWAP_KEY_DEFAULT, SWAP_KEY_ID, SwapDecision,
-    TOOLTIP_KEY, allows, clamp_size, cycle_target, dyed_look, find_insertion, insert_target,
-    is_upgrade_material, pick_command, pick_decision, sector_at, sector_center, slot_count,
-    tooltip_args, upgrade_cost, upgraded_size,
+    Insertion, POUCH_ITEM, Policy, SWAP_COMMAND, SWAP_KEY_DEFAULT, SWAP_KEY_ID, ServerConfig,
+    SwapDecision, TOOLTIP_KEY, allows, clamp_size, cycle_target, dyed_look, find_insertion,
+    format_config, insert_target, is_upgrade_material, parse_config, pick_command,
+    pick_decision_with, sector_at, sector_center, slot_count, tooltip_args, upgrade_cost,
+    upgraded_size,
 };
 
 /// The two custom component ids, registered before content loads.
@@ -66,6 +69,10 @@ const OFF_HAND_ITEM: usize = 40;
 /// The command root, its help text, and the count `/toolbelt take` takes when
 /// the line names none.
 const ROOT: &str = "toolbelt";
+
+/// The server settings file (`config/toolbelt-server.toml`, upstream's
+/// `ModConfig.Type.SERVER` name for this mod id).
+const CONFIG_FILE: &str = "toolbelt-server.toml";
 const TAKE_DEFAULT: u32 = 64;
 
 const HELP: [&str; 10] = [
@@ -185,6 +192,9 @@ struct State {
     /// The belt slot each player's last swap/pick/insert/cycle traded with:
     /// the place a cycle key continues from, server-side.
     last_traded: BTreeMap<u128, usize>,
+    /// The server settings (`toolbelt-server.toml`), defaults until
+    /// `config_loading` hands the file's text back.
+    config: ServerConfig,
 }
 
 /// What the client tick does with a wheel action its hooks queued: trade the
@@ -680,8 +690,8 @@ impl Hooks for Mod {
     /// the client's copy of it must agree on the output.
     fn anvil_update(&self, host: HostSide, event: &mut AnvilUpdateEvent<'_>) -> Flow {
         match host {
-            HostSide::Server(server) => anvil_upgrade(&*server, event),
-            HostSide::Client(client) => anvil_upgrade(&*client, event),
+            HostSide::Server(server) => anvil_upgrade(&*server, event, &self.state),
+            HostSide::Client(client) => anvil_upgrade(&*client, event, &self.state),
         }
     }
 
@@ -813,6 +823,27 @@ impl Hooks for Mod {
         locked(&self.state).forget_open(event.uuid, event.window);
     }
 
+    /// The server settings live in `config/toolbelt-server.toml` (upstream's
+    /// `ModConfig.Type.SERVER` path): the game writes the defaults when the
+    /// file is missing and hands the text back at `config_loading`.
+    fn register_configs(&self, _host: HostSide, event: &mut RegisterConfigsEvent<'_>) {
+        let config = ModConfig::new(
+            ROOT,
+            ConfigKind::Server,
+            &format_config(&ServerConfig::default()),
+        )
+        .file(CONFIG_FILE);
+        event.configs.push(config);
+    }
+
+    fn config_loading(&self, _host: HostSide, event: &mut ConfigLoadingEvent<'_>) {
+        self.read_config(event.config);
+    }
+
+    fn config_reloading(&self, _host: HostSide, event: &mut ConfigReloadingEvent<'_>) {
+        self.read_config(event.config);
+    }
+
     /// Declares `/toolbelt put|take|info|menu|help`, at game-master level as the
     /// retired slice declared them.
     fn register_commands(&self, _host: &mut dyn ServerHost, event: &mut RegisterCommandsEvent<'_>) {
@@ -871,7 +902,7 @@ impl Hooks for Mod {
                     .to_owned(),
                 ]
             }
-            Action::Put { item, count } => vec![put(host, player, &item, count)],
+            Action::Put { item, count } => vec![put(host, player, &item, count, &self.state)],
             Action::Take { slot, count } => vec![take(host, player, slot, count)],
             Action::Swap => vec![swap_with_slot(host, player, 0, &self.state)],
             Action::Pick { slot } => vec![swap_with_slot(host, player, slot, &self.state)],
@@ -888,6 +919,15 @@ impl Hooks for Mod {
 }
 
 impl Mod {
+    /// Keeps our settings slot in step with the server file the game loaded
+    /// (another mod's file leaves it alone).
+    fn read_config(&self, file: &ConfigFile) {
+        if file.mod_id != ROOT || file.file != CONFIG_FILE {
+            return;
+        }
+        locked(&self.state).config = parse_config(&file.text);
+    }
+
     /// Opens the radial wheel over the world, if this client carries a belt
     /// in its main inventory and no other screen is in the way. The belt read
     /// and the open happen before the state lock is taken; the lock then only
@@ -1006,13 +1046,14 @@ fn clicked(
     }
     if sneaking(host, player) {
         extract_into_inventory(host, player, stack, None);
-    } else if let Some(offhand) = hand_item(host, player, Hand::Off).filter(|s| allowed(&*host, s))
+    } else if let Some(offhand) = hand_item(host, player, Hand::Off)
+        .filter(|s| allowed(&*host, s, &policy_of(state)))
     {
         // The belt keeps what it accepts and the off hand keeps the rest. Both
         // writes are the game's own equip writes, so the client is told as it is
         // for any equip; a refused belt write puts the off hand back.
         let mut belt = stack.clone();
-        let leftover = insert_into(&*host, &mut belt, offhand.clone());
+        let leftover = insert_into(&*host, &mut belt, offhand.clone(), &policy_of(state));
         if set_hand(host, player, Hand::Off, leftover)
             && !set_hand(host, player, Hand::Main, Some(belt))
         {
@@ -1070,18 +1111,27 @@ fn variant_of(stack: &ItemStack) -> u64 {
     hasher.finish()
 }
 
-/// Whether the belt takes `stack` (`ConfigData.isItemStackAllowed`).
-fn allowed(host: &dyn mod_api::Host, stack: &ItemStack) -> bool {
-    allows(&Policy::default(), &describe(host, stack))
+/// Whether the belt takes `stack` under `policy` (`ConfigData.isItemStackAllowed`).
+fn allowed(host: &dyn mod_api::Host, stack: &ItemStack, policy: &Policy) -> bool {
+    allows(policy, &describe(host, stack))
 }
 
 /// The anvil's belt-upgrade rule, answering for one side: a belt on the left and
 /// a pouch on the right make the belt one slot larger for the jar's level cost,
 /// and vanilla's result (none for those inputs) is replaced by it. A belt already
 /// at nine slots is cancelled, so the anvil offers nothing, as upstream does.
-fn anvil_upgrade(host: &dyn mod_api::Host, event: &mut AnvilUpdateEvent<'_>) -> Flow {
+fn anvil_upgrade(
+    host: &dyn mod_api::Host,
+    event: &mut AnvilUpdateEvent<'_>,
+    state: &Mutex<State>,
+) -> Flow {
     let update = &mut *event.update;
     if !is_belt(host, &update.left) {
+        return Flow::Continue;
+    }
+    // `anvilUpgrading = off` (upstream refreshLocal): no result, as if the
+    // belt and pouch were unrelated inputs.
+    if !locked(state).config.anvil_enabled() {
         return Flow::Continue;
     }
     let Some(right) = update.right.as_ref() else {
@@ -1104,6 +1154,12 @@ fn anvil_upgrade(host: &dyn mod_api::Host, event: &mut AnvilUpdateEvent<'_>) -> 
     update.xp_cost = cost;
     update.material_cost = 1;
     Flow::Continue
+}
+
+/// A snapshot of the configured insert gate, taken before any host call so
+/// no lock is held across one.
+fn policy_of(state: &Mutex<State>) -> Policy {
+    locked(state).config.policy()
 }
 
 /// Whether `stack` can itself hold stacks: a shulker box, a bundle, or any item that declares a
@@ -1214,10 +1270,11 @@ fn insert_into(
     host: &dyn mod_api::Host,
     belt: &mut ItemStack,
     incoming: ItemStack,
+    policy: &Policy,
 ) -> Option<ItemStack> {
     // `ConfigData.isItemStackAllowed`: nothing the belt refuses ever lands,
     // whatever the path (command, click, a future hopper).
-    if incoming.count() == 0 || !allowed(host, &incoming) {
+    if incoming.count() == 0 || !allowed(host, &incoming, policy) {
         return Some(incoming);
     }
     let size = belt_size(belt);
@@ -1676,7 +1733,14 @@ fn info_line(host: &mut dyn ServerHost, player: PlayerRef) -> String {
 /// `/toolbelt put <item> <count>`: moves the *actual* inventory stacks (damage
 /// and components included) into the belt, and only what the belt accepts, so a
 /// refused stack goes back and nothing is dropped.
-fn put(host: &mut dyn ServerHost, player: PlayerRef, item: &str, count: u32) -> String {
+fn put(
+    host: &mut dyn ServerHost,
+    player: PlayerRef,
+    item: &str,
+    count: u32,
+    state: &Mutex<State>,
+) -> String {
+    let policy = policy_of(state);
     let Some(belt) = held_belt(host, player) else {
         return "Hold the belt first.".to_owned();
     };
@@ -1714,7 +1778,7 @@ fn put(host: &mut dyn ServerHost, player: PlayerRef, item: &str, count: u32) -> 
     let mut inserted = 0;
     for piece in taken {
         let offered = piece.count();
-        match insert_into(&*host, &mut belt, piece) {
+        match insert_into(&*host, &mut belt, piece, &policy) {
             Some(rest) => {
                 // Only what the belt refused goes back: it is exactly what left
                 // the player's inventory, whose slots are now free.
@@ -1796,7 +1860,7 @@ fn swap_with_slot(
     let stored = slots.get(slot).cloned().flatten();
     let held_desc = held.as_ref().map(|stack| describe(host, stack));
     let stored_desc = stored.as_ref().map(|stack| describe(host, stack));
-    match pick_decision(held_desc.as_ref(), stored_desc.as_ref()) {
+    match pick_decision_with(&policy_of(state), held_desc.as_ref(), stored_desc.as_ref()) {
         SwapDecision::HeldRefused => {
             let item = held
                 .as_ref()
@@ -1889,7 +1953,7 @@ fn insert_held(host: &mut dyn ServerHost, player: PlayerRef, state: &Mutex<State
         return "The belt is full; nothing inserted.".to_owned();
     };
     let held_desc = describe(host, &held);
-    if pick_decision(Some(&held_desc), None) == SwapDecision::HeldRefused {
+    if pick_decision_with(&policy_of(state), Some(&held_desc), None) == SwapDecision::HeldRefused {
         let item = held.item().id(&*host);
         return if item == BELT_ITEM {
             "Move the belt off your main hand to insert into it.".to_owned()

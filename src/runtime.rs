@@ -43,12 +43,28 @@ pub struct BeltStack {
     pub container_bearing: bool,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// The insert gate, upstream's `ConfigData.isItemStackAllowed` precedence:
+/// whitelist forces in, blacklist forces out, otherwise
+/// `allowAllNonStackableItems && max_stack == 1` decides (so the flag's
+/// default `true` admits non-stackables only, and `false` admits nothing by
+/// default). The belt/bundle/container hard refusals in [`allows`] stand
+/// above the whitelist (this port's nesting repair).
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Policy {
-    /// `allowAllNonStackableItems`: when true (the default) stackable items are
-    /// refused; only `max_stack == 1` items are let in.
-    pub allow_stackable: bool,
+    pub whitelist: Vec<String>,
     pub blacklist: Vec<String>,
+    /// `allowAllNonStackableItems` (upstream default `true`).
+    pub allow_all_non_stackable: bool,
+}
+
+impl Default for Policy {
+    fn default() -> Self {
+        Self {
+            whitelist: Vec::new(),
+            blacklist: Vec::new(),
+            allow_all_non_stackable: true,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -164,9 +180,11 @@ pub fn mixed_dye_color(current: Option<u32>, dyes: &[u32]) -> Option<u32> {
     Some((scale(red) << 16) | (scale(green) << 8) | scale(blue))
 }
 
-/// `ConfigData.isItemStackAllowed`, minus the whitelist (not carried in this
-/// slice): a blacklisted item, a bundle or a belt is always refused, and
-/// stackable items are refused unless the policy allows them.
+/// `ConfigData.isItemStackAllowed` (:249-267), with one recorded deviation:
+/// this port's hard belt/bundle/container refusal (the nesting repair) stands
+/// above the whitelist, where upstream checks the whitelist first. Otherwise
+/// the order is upstream's: whitelist forces in, blacklist forces out, and
+/// `allowAllNonStackableItems && max_stack == 1` decides the rest.
 pub fn allows(policy: &Policy, stack: &BeltStack) -> bool {
     if stack.count == 0 {
         return true;
@@ -174,10 +192,139 @@ pub fn allows(policy: &Policy, stack: &BeltStack) -> bool {
     if stack.item == BELT_ITEM || stack.item == BUNDLE_ITEM || stack.container_bearing {
         return false;
     }
+    if policy.whitelist.iter().any(|id| id == &stack.item) {
+        return true;
+    }
     if policy.blacklist.iter().any(|id| id == &stack.item) {
         return false;
     }
-    policy.allow_stackable || stack.max_stack <= 1
+    policy.allow_all_non_stackable && stack.max_stack <= 1
+}
+
+/// Upstream's `anvilUpgrading` three-way choice (`ConfigData.java:269-273`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AnvilUpgrading {
+    Off,
+    #[default]
+    Auto,
+    On,
+}
+
+/// The server settings (`toolbelt-server.toml`): upstream's synced
+/// whitelist/blacklist/`allowAllNonStackableItems` plus `anvilUpgrading`
+/// (a common key upstream; read server-side here — identical in integrated
+/// play, the recorded deviation).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ServerConfig {
+    pub whitelist: Vec<String>,
+    pub blacklist: Vec<String>,
+    /// `allowAllNonStackableItems` (upstream default `true`).
+    pub allow_all_non_stackable: bool,
+    pub anvil_upgrading: AnvilUpgrading,
+}
+
+impl Default for ServerConfig {
+    fn default() -> Self {
+        Self {
+            whitelist: Vec::new(),
+            blacklist: Vec::new(),
+            allow_all_non_stackable: true,
+            anvil_upgrading: AnvilUpgrading::Auto,
+        }
+    }
+}
+
+impl ServerConfig {
+    /// The insert gate these settings describe.
+    pub fn policy(&self) -> Policy {
+        Policy {
+            whitelist: self.whitelist.clone(),
+            blacklist: self.blacklist.clone(),
+            allow_all_non_stackable: self.allow_all_non_stackable,
+        }
+    }
+
+    /// Upstream's `enableAnvilUpgrading` (:217-218): on, or auto while the
+    /// sewing kit is absent (it is not in this port's registry).
+    pub fn anvil_enabled(&self) -> bool {
+        self.anvil_upgrading != AnvilUpgrading::Off
+    }
+}
+
+fn parse_item_list(value: &str) -> Vec<String> {
+    let inner = value.trim().trim_start_matches('[').trim_end_matches(']');
+    inner
+        .split(',')
+        .map(|entry| entry.trim().trim_matches('"').to_owned())
+        .filter(|entry| !entry.is_empty())
+        .collect()
+}
+
+/// Parses the server settings file (upstream's key names, `key = value`
+/// lines): unknown keys and malformed values keep the defaults, so a bad
+/// line never fails the load.
+pub fn parse_config(text: &str) -> ServerConfig {
+    let mut config = ServerConfig::default();
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let value = value.trim();
+        match key.trim() {
+            "whitelist" => config.whitelist = parse_item_list(value),
+            "blacklist" => config.blacklist = parse_item_list(value),
+            "allowAllNonStackableItems" => match value {
+                "true" => config.allow_all_non_stackable = true,
+                "false" => config.allow_all_non_stackable = false,
+                _ => {}
+            },
+            "anvilUpgrading" => match value.to_ascii_lowercase().as_str() {
+                "off" => config.anvil_upgrading = AnvilUpgrading::Off,
+                "on" => config.anvil_upgrading = AnvilUpgrading::On,
+                "auto" => config.anvil_upgrading = AnvilUpgrading::Auto,
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+    config
+}
+
+fn format_item_list(items: &[String]) -> String {
+    let joined = items
+        .iter()
+        .map(|item| format!("\"{item}\""))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!("[{joined}]")
+}
+
+/// The file the game writes when `toolbelt-server.toml` is missing: upstream's
+/// keys at this port's defaults.
+pub fn format_config(config: &ServerConfig) -> String {
+    format!(
+        "# Tool Belt (Horizon) - server settings.\n\
+         # Items to force-allow in the belt. Takes precedence over blacklist.\n\
+         whitelist = {}\n\
+         # Items to disallow from the belt. (whitelist takes precedence)\n\
+         blacklist = {}\n\
+         # When false, non-stackable items are no longer allowed by default.\n\
+         allowAllNonStackableItems = {}\n\
+         # Anvil upgrading: off, auto or on (auto enables it while the sewing kit is absent).\n\
+         anvilUpgrading = {}\n",
+        format_item_list(&config.whitelist),
+        format_item_list(&config.blacklist),
+        config.allow_all_non_stackable,
+        match config.anvil_upgrading {
+            AnvilUpgrading::Off => "off",
+            AnvilUpgrading::Auto => "auto",
+            AnvilUpgrading::On => "on",
+        }
+    )
 }
 
 /// The swap keybind's registration id within this mod and its default key:
@@ -212,9 +359,18 @@ pub enum SwapDecision {
 /// (into an empty slot, or out of it into an empty hand); a held stack the
 /// belt refuses - a plain stackable, a belt, a container - swaps nothing.
 pub fn swap_decision(held: Option<&BeltStack>, slot0: Option<&BeltStack>) -> SwapDecision {
+    swap_decision_with(&Policy::default(), held, slot0)
+}
+
+/// [`swap_decision`] under a configured policy (the server settings).
+pub fn swap_decision_with(
+    policy: &Policy,
+    held: Option<&BeltStack>,
+    slot0: Option<&BeltStack>,
+) -> SwapDecision {
     let held = held.filter(|stack| stack.count > 0);
     match held {
-        Some(held) if !allows(&Policy::default(), held) => SwapDecision::HeldRefused,
+        Some(held) if !allows(policy, held) => SwapDecision::HeldRefused,
         Some(_) => SwapDecision::Exchange,
         None if slot0.is_some() => SwapDecision::Exchange,
         None => SwapDecision::Nothing,
@@ -287,6 +443,15 @@ pub fn sector_at(mouse: [f32; 2], centre: [f32; 2], count: usize) -> Option<usiz
 /// stack exchanges; a held stack the belt refuses swaps nothing.
 pub fn pick_decision(held: Option<&BeltStack>, stored: Option<&BeltStack>) -> SwapDecision {
     swap_decision(held, stored)
+}
+
+/// [`pick_decision`] under a configured policy (the server settings).
+pub fn pick_decision_with(
+    policy: &Policy,
+    held: Option<&BeltStack>,
+    stored: Option<&BeltStack>,
+) -> SwapDecision {
+    swap_decision_with(policy, held, stored)
 }
 
 /// Upstream's cycle keybinds (`key.toolbelt.cycle.left`/`cycle.right`), with
@@ -470,10 +635,11 @@ mod tests {
     }
 
     #[test]
-    fn the_policy_may_allow_stacking_but_not_belts_or_bundles() {
+    fn the_whitelist_may_allow_a_stackable_but_not_belts_or_bundles() {
         let permissive = Policy {
-            allow_stackable: true,
+            whitelist: vec!["minecraft:stone".to_owned()],
             blacklist: Vec::new(),
+            allow_all_non_stackable: true,
         };
         assert!(allows(&permissive, &stack("minecraft:stone", 64, 64)));
         assert!(!allows(&permissive, &stack(BELT_ITEM, 1, 1)));
@@ -483,8 +649,9 @@ mod tests {
     #[test]
     fn a_container_bearing_stack_never_enters_a_belt() {
         let permissive = Policy {
-            allow_stackable: true,
+            whitelist: vec!["minecraft:shulker_box".to_owned()],
             blacklist: Vec::new(),
+            allow_all_non_stackable: true,
         };
         for item in [
             "minecraft:shulker_box",
@@ -509,11 +676,74 @@ mod tests {
     #[test]
     fn a_blacklisted_tool_is_refused() {
         let policy = Policy {
-            allow_stackable: false,
+            whitelist: Vec::new(),
             blacklist: vec!["minecraft:iron_pickaxe".to_owned()],
+            allow_all_non_stackable: true,
         };
         assert!(!allows(&policy, &stack("minecraft:iron_pickaxe", 1, 1)));
         assert!(allows(&policy, &stack("minecraft:iron_axe", 1, 1)));
+    }
+
+    #[test]
+    fn the_whitelist_beats_the_blacklist_and_a_disabled_flag() {
+        // Upstream ConfigData.isItemStackAllowed order (:254-266): whitelist
+        // first, then blacklist, then allowAllNonStackableItems && max == 1.
+        // With the flag off a plain tool is refused, but a whitelisted
+        // stackable still enters — the only way stone can ever be allowed.
+        let policy = Policy {
+            whitelist: vec!["minecraft:stone".to_owned()],
+            blacklist: vec!["minecraft:stone".to_owned()],
+            allow_all_non_stackable: false,
+        };
+        assert!(
+            allows(&policy, &stack("minecraft:stone", 1, 64)),
+            "whitelist beats blacklist and the disabled flag"
+        );
+        assert!(
+            !allows(&policy, &stack("minecraft:iron_axe", 1, 1)),
+            "flag off refuses an unlisted non-stackable"
+        );
+    }
+
+    #[test]
+    fn the_server_config_parses_upstreams_keys_and_formats_round_trip() {
+        let default = ServerConfig::default();
+        assert!(default.whitelist.is_empty() && default.blacklist.is_empty());
+        assert!(default.allow_all_non_stackable, "upstream default is true");
+        assert_eq!(default.anvil_upgrading, AnvilUpgrading::Auto);
+        assert!(
+            default.anvil_enabled(),
+            "AUTO enables anvil upgrading while the sewing kit is absent"
+        );
+        assert_eq!(parse_config(&format_config(&default)), default);
+
+        let parsed = parse_config(
+            "# comment\n\
+             whitelist = [\"minecraft:stone\", \"minecraft:dirt\"]\n\
+             blacklist = [\"minecraft:iron_pickaxe\"]\n\
+             allowAllNonStackableItems = false\n\
+             anvilUpgrading = off\n\
+             unknownKey = whatever\n",
+        );
+        assert_eq!(
+            parsed.whitelist,
+            vec!["minecraft:stone".to_owned(), "minecraft:dirt".to_owned()]
+        );
+        assert_eq!(parsed.blacklist, vec!["minecraft:iron_pickaxe".to_owned()]);
+        assert!(!parsed.allow_all_non_stackable);
+        assert_eq!(parsed.anvil_upgrading, AnvilUpgrading::Off);
+        assert!(!parsed.anvil_enabled());
+        assert!(
+            allows(&parsed.policy(), &stack("minecraft:stone", 1, 64)),
+            "the parsed whitelist admits stone through the insert gate"
+        );
+        assert!(
+            !allows(&parsed.policy(), &stack("minecraft:iron_axe", 1, 1)),
+            "the parsed flag-off refuses an unlisted tool"
+        );
+        // A malformed boolean keeps the default instead of failing the load.
+        let malformed = parse_config("allowAllNonStackableItems = perhaps\n");
+        assert!(malformed.allow_all_non_stackable);
     }
 
     #[test]

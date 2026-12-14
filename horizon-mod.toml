@@ -1,6 +1,6 @@
 id = "toolbelt"
 name = "Tool Belt"
-version = "0.2.8"
+version = "0.2.9"
 description = """A port of Tool Belt for Horizon: a belt item that stores tools in its own
 2-to-9 slots. A right click with an allowed off-hand stack inserts it, a sneak right click
 moves the first stored tool back to the inventory, and any other right click opens the belt

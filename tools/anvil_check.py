@@ -100,7 +100,9 @@ def main():
             # Stand beside it: the crafting leg (and the previous step) may have
             # left the player elsewhere, and `interact` refuses a block out of reach.
             run("command", f"tp @s {float(x) - 0.5} {y} {float(z) + 0.5}")
-            wait(4)
+            # Under machine load a teleport can take well over a few ticks to
+            # land; interacting before arrival reads as out-of-reach.
+            wait(12)
             # An empty hotbar slot is selected: a belt in hand would open the belt
             # menu on the right click instead of the anvil.
             run("select", "5")
@@ -108,7 +110,7 @@ def main():
             # Face the block: `interact` raycasts, and the view direction is
             # whatever earlier legs left behind (mouse-driven legs turn it).
             run("look-at-block", x, y, z)
-            wait(2)
+            wait(4)
             opened = run("interact", x, y, z)
             wait(4)
             if opened.get("screen") in ("container", "station") and menu().get("station") == "Anvil":
