@@ -106,6 +106,64 @@ pub fn tooltip_args(size: u8) -> (u8, u8) {
     (size - MIN_SIZE, size)
 }
 
+/// The conditional item model property the dyed belt variant switches on:
+/// upstream's `toolbelt:has_custom_color` (the jar's belt model override
+/// `{"predicate": {"toolbelt:has_custom_color": 1}, "model": …/dyed_belt}`).
+pub const HAS_CUSTOM_COLOR_PROPERTY: &str = "toolbelt:has_custom_color";
+
+/// The vanilla component whose presence makes a belt draw dyed:
+/// `DataComponents.DYED_COLOR` in upstream's `HasCustomColor`.
+pub const DYED_COLOR_COMPONENT: &str = "minecraft:dyed_color";
+
+/// Red dye's colour (`DyeColor` red, as vanilla's dye table carries it): one
+/// red dye on an undyed belt is exactly this RGB.
+pub const RED_DYE_COLOR: u32 = 0xB02E26;
+
+/// Whether a stack draws with its dyed look: the custom-colour property
+/// exactly when the stack carries a dyed colour, and only for this mod's own
+/// property — another mod's property asked of the same stack is never
+/// answered here.
+#[must_use]
+pub fn dyed_look(property: &str, has_dyed_color: bool) -> bool {
+    property == HAS_CUSTOM_COLOR_PROPERTY && has_dyed_color
+}
+
+/// Vanilla's dye mix (`DyeRecipe`/`apply_dyes`): average the current colour
+/// (when dyed) and every dye channel-wise, then scale each channel by the
+/// mean of the colours' brightest channels over the average's brightest
+/// channel. No colour at all is no colour.
+#[must_use]
+#[allow(dead_code)] // the recipe is data; this pins its formula for the tests and the e2e expectation.
+pub fn mixed_dye_color(current: Option<u32>, dyes: &[u32]) -> Option<u32> {
+    let (mut red, mut green, mut blue, mut intensity, mut count) = (0i32, 0i32, 0i32, 0i32, 0i32);
+    let mut add = |rgb: u32| {
+        let (r, g, b) = (
+            (rgb >> 16 & 0xFF) as i32,
+            (rgb >> 8 & 0xFF) as i32,
+            (rgb & 0xFF) as i32,
+        );
+        intensity += r.max(g.max(b));
+        red += r;
+        green += g;
+        blue += b;
+        count += 1;
+    };
+    if let Some(rgb) = current {
+        add(rgb);
+    }
+    for dye in dyes {
+        add(*dye);
+    }
+    if count == 0 {
+        return None;
+    }
+    let (red, green, blue) = (red / count, green / count, blue / count);
+    let average = intensity as f32 / count as f32;
+    let brightest = red.max(green.max(blue)) as f32;
+    let scale = |channel: i32| (channel as f32 * average / brightest) as u32;
+    Some((scale(red) << 16) | (scale(green) << 8) | scale(blue))
+}
+
 /// `ConfigData.isItemStackAllowed`, minus the whitelist (not carried in this
 /// slice): a blacklisted item, a bundle or a belt is always refused, and
 /// stackable items are refused unless the policy allows them.
@@ -578,6 +636,41 @@ mod tests {
             "clamped to nine, so seven upgrades"
         );
         assert_eq!(TOOLTIP_KEY, "text.toolbelt.tooltip");
+    }
+
+    #[test]
+    fn a_dyed_belt_draws_dyed_and_a_plain_belt_does_not() {
+        // The jar's belt model switches on its `toolbelt:has_custom_color`
+        // predicate, which upstream answers exactly when the stack carries
+        // `minecraft:dyed_color` (HasCustomColor: `itemStack.has(DYED_COLOR)`).
+        assert!(
+            dyed_look(HAS_CUSTOM_COLOR_PROPERTY, true),
+            "a belt carrying dyed_color draws the dyed variant"
+        );
+        assert!(
+            !dyed_look(HAS_CUSTOM_COLOR_PROPERTY, false),
+            "a plain belt draws the plain variant"
+        );
+        assert!(
+            !dyed_look("example:charged", true),
+            "another mod's property is not ours to answer, dyed or not"
+        );
+        assert_eq!(HAS_CUSTOM_COLOR_PROPERTY, "toolbelt:has_custom_color");
+        assert_eq!(DYED_COLOR_COMPONENT, "minecraft:dyed_color");
+    }
+
+    #[test]
+    fn dye_mixing_is_vanillas_average_scaled_by_intensity() {
+        // One red dye on an undyed belt is exactly red dye's colour.
+        assert_eq!(mixed_dye_color(None, &[RED_DYE_COLOR]), Some(0xB02E26));
+        // Red dye over a red-dyed belt stays red; blue over red mixes to the
+        // pin's own checked value (average channels, scaled by mean intensity).
+        assert_eq!(
+            mixed_dye_color(Some(0xB02E26), &[0x3C44AA]),
+            Some(0xAD_53_98)
+        );
+        assert_eq!(mixed_dye_color(Some(0x123456), &[]), Some(0x123456));
+        assert_eq!(mixed_dye_color(None, &[]), None);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 id = "toolbelt"
 name = "Tool Belt"
-version = "0.2.6"
+version = "0.2.7"
 description = """A port of Tool Belt for Horizon: a belt item that stores tools in its own
 2-to-9 slots. A right click with an allowed off-hand stack inserts it, a sneak right click
 moves the first stored tool back to the inventory, and any other right click opens the belt
@@ -8,8 +8,9 @@ menu, whose slots give a stack back on a click. The swap key (R by default) open
 wheel of the belt's slots: clicking a sector trades the held stack with that slot, and a tap
 of the key trades with belt slot 0. /toolbelt put|take|info|menu|swap|pick|help drives the same storage from the
 keyboard. A belt with a pouch in an anvil grows one slot, for the jar's level cost, and its
-tooltip line counts the upgrades it took. The full
-radial menu, wearing the belt and the sewing-kit upgrades are not ported yet."""
+tooltip line counts the upgrades it took. A belt dyed in a crafting grid keeps its
+slots and draws in its dye colour. Wearing the belt and the sewing-kit upgrades are
+not ported yet."""
 authors = ["David Quintana", "AdLf0208"]
 # A native mod: Rust in src/, compiled by the launcher against the game build [native] pins,
 # beside data/ and assets/. The id is the resource namespace and the only identity: Cargo's
@@ -24,5 +25,5 @@ capabilities = ["registries"]
 
 [native]
 game = "26.3"
-horizon = "11cd4438f756aa5ed1fb90802dfde0cf7a9e38be"
+horizon = "7ec3f5b46c2cd06bff377e8080bffef3e7edff19"
 mixins = "e59da9094f0c2fdda6c627fe9eff22dec6a906f0"

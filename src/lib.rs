@@ -19,8 +19,9 @@ use mod_api::client::widgets::{Button, WidgetId, Widgets};
 use mod_api::{
     self, AnvilUpdateEvent, ClientHost, ClientTickPostEvent, Command, CommandArgumentValue,
     CommandInvocation, CommandSource, Component, ComponentTypesEvent, ENTITY_ITEMS, Flow, Hand,
-    Hooks, HostSide, HostTransaction, InputKeyEvent, InteractionResult, ItemPart, ItemPlace,
-    ItemResource, ItemStack, KeyAction, KeyRegistration, MenuClickedEvent, MenuClosedEvent,
+    Hooks, HostSide, HostTransaction, InputKeyEvent, InteractionResult, ItemModelPropertyEvent,
+    ItemPart, ItemPlace, ItemResource, ItemStack, KeyAction, KeyRegistration, MenuClickedEvent,
+    MenuClosedEvent,
     MenuReplace, PlayerRef, RegisterCommandsEvent, Registrar, RegistrationContext,
     RightClickBlockEvent, RunModCommandEvent, ScreenClosingEvent, ScreenKeyReleasedPreEvent,
     ScreenMouseButtonPressedPreEvent, ScreenRenderPostEvent, ServerHost, ServerTickEvent,
@@ -28,8 +29,9 @@ use mod_api::{
 };
 
 use crate::runtime::{
-    BELT_ITEM, BUNDLE_ITEM, BeltStack, DEFAULT_SIZE, Insertion, POUCH_ITEM, Policy, SWAP_COMMAND,
-    SWAP_KEY_DEFAULT, SWAP_KEY_ID, SwapDecision, TOOLTIP_KEY, allows, clamp_size, find_insertion,
+    BELT_ITEM, BUNDLE_ITEM, BeltStack, DEFAULT_SIZE, DYED_COLOR_COMPONENT,
+    HAS_CUSTOM_COLOR_PROPERTY, Insertion, POUCH_ITEM, Policy, SWAP_COMMAND, SWAP_KEY_DEFAULT,
+    SWAP_KEY_ID, SwapDecision, TOOLTIP_KEY, allows, clamp_size, dyed_look, find_insertion,
     is_upgrade_material, pick_command, pick_decision, sector_at, sector_center, slot_count,
     tooltip_args, upgrade_cost, upgraded_size,
 };
@@ -598,6 +600,17 @@ impl Hooks for Mod {
         }
     }
 
+    /// The dyed belt's look: the belt item definition switches on this mod's
+    /// own `toolbelt:has_custom_color` property, answered exactly as
+    /// upstream's `HasCustomColor` answers it — a stack carrying
+    /// `minecraft:dyed_color` draws the tinted dyed variant, any other stack
+    /// (and any other mod's property) keeps the game's answer.
+    fn item_model_property(&self, _host: &dyn ClientHost, event: &mut ItemModelPropertyEvent<'_>) {
+        if event.property == HAS_CUSTOM_COLOR_PROPERTY {
+            event.value = belt_looks_dyed(event.property, event.stack);
+        }
+    }
+
     /// At the end of a running server tick: open the belt menus clicks queued (a
     /// menu cannot be opened inside a use hook) and refresh the open ones from
     /// their belt item.
@@ -969,6 +982,17 @@ fn carries_a_container(host: &dyn mod_api::Host, stack: &ItemStack) -> bool {
             has_key(patch.as_nbt(), CONTAINER_COMPONENT)
                 || has_key(patch.as_nbt(), BUNDLE_CONTENTS_COMPONENT)
         })
+}
+
+/// Whether the belt `stack` draws dyed when its look is asked about through
+/// `property`: upstream's presence test (`stack.has(DYED_COLOR)`), read raw
+/// off the drawn stack's own component patch — the client snapshot the
+/// renderer resolves, never a decode of the colour value.
+fn belt_looks_dyed(property: &str, stack: &ItemStack) -> bool {
+    let present = stack
+        .components()
+        .is_some_and(|patch| has_key(patch.as_nbt(), DYED_COLOR_COMPONENT));
+    dyed_look(property, present)
 }
 
 /// Whether `nbt` holds `key`. A compound is keyed by Java's lossless UTF-16 strings, which the

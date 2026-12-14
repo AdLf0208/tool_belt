@@ -131,7 +131,9 @@ extract, the `/toolbelt` command, and the carried belt content (22 files).
 slot or hotbar slot) and the remaining keybinds (`key.toolbelt.slot`/`cycle.*`)
 — 0.2.4 implements the slot-0 swap minimum of `key.toolbelt.open` through the
 stamped client→server action route (see the radialtooltip section); wearing
-the belt (Curios and the mod's own belt slot); the `IItemInBelt` per-item tick
+the belt (Curios and the mod's own belt slot) `blocked(no worn-belt
+equip/client-readback surface at 11cd443)` (see the wearing gate section);
+the `IItemInBelt` per-item tick
 (`ItemPart::inventory_tick` is the pin's shape for it); anvil/sewing upgrades;
 the pouch item and the dyed belt; the custom screen background and the player
 layer renderer; the server whitelist/blacklist config and the
@@ -1057,6 +1059,204 @@ Changelog 0.2.6 for the publisher (verbatim):
 
 "The full radial menu screen, gated first on the pin's client screen surface: pressing the swap key (R by default) now opens the wheel over the world, one sector per belt slot at upstream's angles and radii with the stored stacks' icons, and clicking a sector trades the held stack with that belt slot (new level-0 /toolbelt pick). Letting the key go with no sector picked keeps the slot-0 tap, a click outside the ring cancels, and Escape cancels. Proven in game offscreen: picking belt slot 1 with a pickaxe held makes the held stack the axe with the exact /toolbelt info readout, a plain stackable picked from the screen swaps nothing, Escape swaps nothing, the pick inverted under SELFTEST, and every prior leg (swap both directions, recipes, anvil upgrades, tooltip) green in the same run. The Insert sector and cycle keys are not ported yet."
 
+## Wearing gate (audit-only, no bump, 2026-12-14)
+
+Skills: superpowers/using-superpowers,writing-plans,test-driven-development,systematic-debugging,verification-before-completion; BeautifulRust/rust-best-practices,rust-review,rust-port
+
+Pin `11cd4438f756aa5ed1fb90802dfde0cf7a9e38be` + mixins `e59da9094f0c2fdda6c627fe9eff22dec6a906f0`. Slot status first: 3/5 running (other ports), **no toolbelt orphan lease to adopt**, none duplicated. Full census: `../_shared/evidence/toolbelt-wearing/gate-grep.txt`; report: `var/migration/slice-toolbelt-wearing.md`. The silentgear curios precedent was re-derived fresh, not inherited; the two surfaces it did not weigh (`PlaceProvider`, vanilla body slot 41) were measured and judged below.
+
+Upstream semantics (gigaherz/ToolBelt clone `4ffdb40`, behaviour only; the jar's class inventory confirms the same finders/attachment/layer classes): two worn sources behind one finder chain — `BeltFinder.addFinder` inserts at head and `findBelt` returns the first present (`BeltFinder.java:14-30`), the own belt slot registers always and Curios only when loaded (`ToolBelt.java:195-200`), so Curios wins when both exist and the own slot is disabled under AUTO then (`ConfigData.java:224-226`). Curios slot `belt` size 1 bound by the `CuriosTags.BELT` tag (`ToolBelt.java:294-297,417-419`), finder scanning every handler for a belt (`BeltFinderCurios.java:27-71`). Own slot is a serializable player attachment (`slot/BeltAttachment.java:63-69,304-334`) with a menu equip slot (`slot/BeltSlotMenu.java:59`), death-drop/respawn-copy (`BeltAttachment.java:132-191`). Worn tick: `PlayerTickEvent.Post` -> attachment `onWornTick` -> `tickAllSlots` -> each stored item's `IItemInBelt.onWornTick` (`BeltAttachment.java:120-130,352-361`; `belt/ToolBeltItem.java:193-252`) — no item in the upstream tree implements `IItemInBelt`. Render layer: belt+buckle definitions added to player/humanoid renderers, drawn only for a found belt (`client/ToolBeltClient.java:95-123`; `client/ToolBeltLayer.java:65-87`). Radial switch: R opens only with an allowed hand and a found belt, binding that getter; a pick re-resolves `findBelt` server-side and writes through it (`client/ToolBeltClient.java:197-201`; `network/SwapItems.java:40-92`).
+
+Pin verdicts per part at `11cd443`:
+
+- **Slot registration: absent.** No slot registrar trait; `hook:mod_slot_will_change` is an owner-called notification ("the game does not know these slots", `crates/horizon-mod-vocab/src/hooks/mod_slot_will_change.rs:11-12`), `hook:mod_slot_changed` likewise, both recorded `none (Curios' SlotChangeEvent[.Pre])`; `NamedSlotGroup` is storage only, evaluators match vanilla names today (`item/types.rs:341-348`).
+- **Storage/equip: backends exist, equip path absent.** `PlaceProvider`/`ItemPlace::Mod` ("stacks live where the mod keeps them (a player's attachments)", `block/item_place.rs:277-305`), player attachments (`Holder::Player`, host-less codec fn pointers, `horizon-mod-runtime/src/attachments.rs:138-146,357-372`) and vanilla body slot 41 (`set_inventory_slot` takes any item, `host/players.rs:1455-1471`; `inventory_slots` server readback 0..42, `:466-474`) are storage backends. None is equippable: `InventoryMenu` has no 41/42 slot, `ItemPlace` has no place for 41 (this port's tested `place_of(41) == None`; utilityvest records the same), the entity-items handler refuses body contents not named `equippable` (`entity/entity_capability.rs:252-256`), and `MenuSlotPlace::ModItem` backs a worn stack's *contents*, not equipping into the place (`item/menu_slot_place.rs:39-54`).
+- **Client/ctl readback: absent for worn sources.** The wheel reads `PlayerRef::inventory` (main inventory only, `host/players.rs:460-465`; `local_belt` in `src/lib.rs`); `living_equipment(Body)` is None for a player ("a player has no body or saddle slot", `host/living.rs:191-195`); `ctl inventory` does not report slot 41 (measured in-tree, `ports/utilityvest/tools/e2e-screen.sh:183-189`).
+- **Worn tick: dispatch present, source absent.** `hook:player_tick_post` exists (both sides); `ItemPart::inventory_tick` enumerates only 0..35/armour 100..103/off hand -106, no mod place. No worn source to tick and no `IItemInBelt` consumer in the jar.
+- **Renderer registration: present, source absent.** `hook:register_entity_layers` + `hook:register_layer_definitions` (client) are catalogued with zero in-tree port precedents; upstream draws only for a found worn belt.
+- **Radial pick from worn: blocked by the above.** `/toolbelt pick` binds the main-inventory belt (`swap_with_slot`); the wheel opens only from that same main-inventory read.
+
+Verdicts: wearing `blocked(no worn-belt equip/client-readback surface at 11cd443 — no mod-slot registration (hook:mod_slot_will_change is an owner-called notification only); PlaceProvider/player-attachment/body-41 are server storage backends with no equip GUI or ItemPlace, and client/ctl readback excludes worn sources)`; worn tick and renderer `blocked(no worn-belt source)`. **Audit-only: no code change, no bump** (0.2.7 verified unused; nothing lands to publish). No TDD red was written: with no expressible worn rule there is no behaviour to test red-first. The one harness change is in `tools/e2e.sh` only (not in the package): a Resistance guard before the anvil leg, same documented dragon-kill flake as the tooltip leg — two attempts died on the dead screen at the nine-slot control (`e2e-launcher-attempt1/2-dragonkill.txt` in the wearing evidence), a third hit the known load race on the taken-belt read (`attempt3-loadrace.txt`); the rerun is green end to end.
+
+Ladder on the unchanged 0.2.6 bytes (evidence in `toolbelt-wearing/`; forwarded first per step, `BUILD_LOCAL` unset): unit 30 passed TEST_EXIT:0, clippy CLIPPY_EXIT:0, fmt FMT_EXIT:0, build x2 BUILD_EXIT:0 byte-identical (sha256 `33082c2e829324fd2d25d8467f9bf20c9fa684ccee75be3fa79df07f23046018`, `cmp` equal to the delivered file), check CHECK_EXIT:0; fits forwarded FITS_EXIT:2 (`no SDK release for a build starting 11cd443`) → scoped-local fits only (channel base, full pin hash) `11cd443 made for` FITS_EXIT:0; verify-sdk-package VERIFY_EXIT:0; launcher forwarded LAUNCHER_EXIT:127 (path) then exit 10 (remote lacks ALSA/udev) → scoped-local build only LAUNCHER_EXIT:0; e2e forwarded EXIT:1 (missing CTL, no exported game) → scoped-local e2e only: default PASS + EXIT:0 (`e2e-launcher-0.2.6.log`, radial slot-1 pick, tooltip and swap legs green same run), SELFTEST FAIL + EXIT:1 (`e2e-selftest-0.2.6.log`); `check-e2e-logs.py toolbelt --strict` and `toolbelt-wearing` both exit 0. Screenshots read-opened in this slice (`radial-open.png`: Tool Belt hub, pickaxe tile 0, axe tile 1, chat readout agreeing with the parsed leg; `tooltip-belt.png`: `Upgrades: 7 (9 slots)` verbatim) — no renderer claim is made, and the inventory frame's belt-less player model agrees with the blocked renderer verdict. Package stays **0.2.6, 59,871 B**, sha256 `33082c2e829324fd2d25d8467f9bf20c9fa684ccee75be3fa79df07f23046018`; **not publishable as a new version** (no behaviour change; 0.2.6 itself is already published, PR #2136), and none is attempted.
+
+## Dyed belt + recut to 7ec3f5b (0.2.7)
+
+Skills: superpowers/using-superpowers,writing-plans,test-driven-development,systematic-debugging,verification-before-completion; BeautifulRust/rust-best-practices
+
+Owner-directed dispatch during repin adoption (2026-12-14): `var/migration/repin-execution-7ec3f5b.md`
+had not landed, so the local pin `ports/_shared/pins/horizon-7ec3f5b`, SDK
+`ports/_shared/sdk/7ec3f5b` and launcher 0.2.109 were verified locally instead
+(recorded here per the dispatch override). Slot status first: 5/5 running
+(other ports), 11 waiting, **no toolbelt orphan lease to adopt**, none
+duplicated. Full gate census: `../_shared/evidence/toolbelt-dyedbelt/gate-grep.txt`.
+
+### Recut first (recorded before any new behaviour)
+
+The delivered 0.2.6 named `11cd4438f756aa5ed1fb90802dfde0cf7a9e38be`; the
+manifest pin moved to `7ec3f5b46c2cd06bff377e8080bffef3e7edff19` (mixins
+`e59da9094f0c2fdda6c627fe9eff22dec6a906f0` unchanged) and the per-port SDK
+cache was staged from `ports/_shared/sdk/7ec3f5b`. Census of the 0.2.6
+`uses.json` (465 entries) against the `7ec3f5b` surface: **465 same hash, 0
+changed, 0 absent** (`recut-census.txt`) — none of the enumerated breaking
+subset (`entity_inside`, `living_breathe`, `server_list_ping`,
+`Block.scaffolding_collision`, `SceneBlock.light`, `SpecialModelPart.item_transform`)
+is used. Forwarded unit at the new pin before new behaviour: **30 passed**,
+TEST_EXIT:0 (`sdk-test-recut.log`). **No glue adaptation was needed**; the
+runtime carried over byte-identical into the dye work below.
+
+### Gate first (jar inventory, not the name)
+
+The 2.2.10 jar carries no dyed-belt item and no shaped dyed recipe: the belt
+item's model switches on `toolbelt:has_custom_color` to
+`toolbelt:item/dyed_belt` (grayscale tintable texture `dyed_belt.png`, 3,528 B,
+sha256 `9073cfed…e2e`), and the predicate is exactly
+`itemStack.has(DataComponents.DYED_COLOR)` (upstream `HasCustomColor.java:24`;
+jar class strings in `ClientEvents$ModBusEvents`/`ToolBeltLayer` agree). Pin
+surfaces at `7ec3f5b`, per part: `minecraft:crafting_dye` recipe type PRESENT
+(pin `crafting.rs:1306,1961,1097-1099`; prepared 26.3 leather dye recipes are
+the same shape); `minecraft:dyed_color` PRESENT with vanilla `apply_dyes`
+(`crafting.rs:1255-1280`); the custom condition property PRESENT via
+`Hooks::item_model_property` (precedent `ports/powah` slice 35); the
+`minecraft:dye` tint leaf PRESENT. **Verdict: gate green, no `blocked(symbol)`
+part.** Wearing re-gate at `7ec3f5b` (checklist in
+`evidence/toolbelt-wearing/gate-grep.txt`): the only relevant additions are
+`hook:menu_slot_pickup` and the `MenuSlotPlace.ModItem` wire variant (contents
+of a stack at a mod place, not equipping into it); slot registration, equip
+GUI/ItemPlace and client/ctl worn readback are unchanged-absent, so the
+wearing verdicts stand re-pinned — see the wearing rows in Coverage. No
+wearing code landed.
+
+### Upstream defect fixed
+
+**The 2.2.10 jar ships the dyed model and predicate but no recipe that can
+produce a dyed belt** (no `belt_dyed.json` in `data/toolbelt/recipe/`; the
+datagen `Recipes` class contains no dye recipe). The port carries the recipe
+the upstream datagen declares (`ToolBelt.java:383-393`, generated
+`belt_dyed.json` in the newer clone): `minecraft:crafting_dye`, dye
+`#minecraft:dyes`, group `dyed_armor`, target/result `toolbelt:belt`. A user
+would notice only that dyeing now works as the model always promised.
+
+### What shipped
+
+- Content: `data/toolbelt/recipe/belt_dyed.json` (above);
+  `assets/toolbelt/models/item/dyed_belt.json` (the jar's layered model);
+  `assets/toolbelt/textures/item/dyed_belt.png` (byte-identical to the jar);
+  `assets/toolbelt/items/belt.json` now the jar's conditional — on
+  `toolbelt:has_custom_color`, the dyed model with a `minecraft:dye` tint
+  (default -1), else the plain belt model.
+- Pure rules in `src/runtime.rs`: `HAS_CUSTOM_COLOR_PROPERTY`,
+  `DYED_COLOR_COMPONENT`, `RED_DYE_COLOR`, `dyed_look` (the property answered
+  exactly when the stack carries `dyed_color`), and `mixed_dye_color`
+  (vanilla's average-scaled-by-intensity mix, pinned by test like the pin's
+  own `apply_dyes` checks).
+- Glue in `src/lib.rs`: `Hooks::item_model_property` answers only this mod's
+  property, from the drawn stack's own `minecraft:dyed_color` patch presence
+  (`belt_looks_dyed`, upstream's presence test — no colour decode).
+
+### TDD — red, then green
+
+Tests first in `src/runtime.rs` (`a_dyed_belt_draws_dyed_and_a_plain_belt_does_not`,
+`dye_mixing_is_vanillas_average_scaled_by_intensity`: one red dye =
+`0xB02E26`, blue over red = `0xAD5398`, no colours = none). Red run
+(forwarded): **12 × `E0425`**, TEST_EXIT:101 (`unit-red.log`). Green:
+**32 passed**, re-run after fmt, still 32 (`sdk-test-final.log`); clippy
+caught one hex-grouping lint in a test literal (`0xAD53_98`), fixed and
+re-run clean.
+
+### In game (offscreen, launcher-built delivered bytes)
+
+New leg in `tools/e2e.sh` after the tooltip leg, in the same run as every
+prior leg (radial pick, swap both directions, recipes, anvil 2 to 9 and the
+tooltip differential all green, plus the no-package control leg):
+
+- **Craft** (`tools/dye_check.py`): belt + stone crafts nothing (result
+  parsed null). Belt + one red dye crafts exactly one `toolbelt:belt` whose
+  result slot parses `{"minecraft:dyed_color":11546150}` — 11546150 =
+  `0xB02E26`, one red dye exactly; taking the result leaves belt count 1 and
+  red dye 0 (both ingredients consumed). The driver holds a stone when it
+  interacts with the table: with the belt selected, the interact would take
+  the belt's own `right_click_block` instead of opening the table (the anvil
+  leg's documented trap; the first dyed run failed vacuous on exactly that,
+  `e2e-launcher-attempt3-dyed-none.log`, then a short probe proved the craft
+  before the full run, `probe-dye.log`).
+- **Hover**: the inventory screen parses both belts, told apart only by the
+  component (slot 7 carries `dyed_color`, slot 0 carries none). Hover
+  screenshots at the parsed ui bounds (`dyedrow/dyed-belt.png`,
+  `dyedrow/plain-belt.png`).
+- **Vision (read-opened PNGs)**: the dyed frame shows the slot-7 belt icon
+  visibly **red** (red strap, dark buckle) beside the brown plain belt in
+  slot 0, and its tooltip reads `Tool Belt` / `Upgrades: 0 (2 slots)` /
+  `Dyed`. The plain frame's tooltip over slot 0 has no `Dyed` line. Vision
+  and the parsed component agree in both frames; no stop-and-report case
+  arose. The radial frame (`Tool Belt` hub, pickaxe tile 0, axe tile 1,
+  chat readout `[0:iron_pickaxe,1:iron_axe]`) and the size-9 tooltip frame
+  (`Upgrades: 7 (9 slots)` verbatim) also agree with their parsed legs in
+  this same run.
+- **Pixel differential**: strongly-red pixels in the inventory region,
+  dyed frame 180 vs plain frame 99. The plain frame's baseline is the dyed
+  belt's own icon in slot 7 (visible in both frames; the plain hover's
+  tooltip box occludes part of it), so the count is supporting evidence
+  only — the same-frame red-vs-brown icons above are the tint proof, and a
+  failed condition or tint source draws no red icon at all.
+- **SELFTEST=1** inverts in this leg (moved from the radial leg, so a
+  selftest run proves every prior leg green first): the flipped blue
+  expectation (`0x3C44AA`) fails against the parsed `0xB02E26` —
+  `FAIL: SELFTEST: …` + `EXIT:1` (`e2e-selftest-0.2.7.log`).
+
+### 0.2.7 ladder (evidence in `toolbelt-dyedbelt/`)
+
+Queue state when placement was chosen: local slots saturated (5/5 running,
+11-17 waiting through the slice), so every compile step forwarded
+(`BUILD_LOCAL` unset, bare `cargo horizon-mod` via PATH) except where the
+fresh logged forwarded failure of the exact step forced scoped-local. The
+first forwarded build died on the then-stale remote tool
+(`unknown asset kind "calls"`, `sdk-build1.log`); after both machines
+rebuilt/pin-synced the tool, forwarded build/check/fits/unit all pass bare.
+The pin-built tool was also installed to local `~/.cargo/bin` (previous
+11cd443 binary kept as `.bak-11cd443`) so the local launcher build could run.
+
+| Step | Route | Result |
+|---|---|---|
+| unit (recut, pre-dye) | forwarded | 30 passed, TEST_EXIT:0 (`sdk-test-recut.log`) |
+| unit (red) | forwarded | 12 x E0425, TEST_EXIT:101 (`unit-red.log`) |
+| unit / clippy | forwarded | 32 passed TEST_EXIT:0 / CLIPPY_EXIT:0 (`sdk-test-final.log`, `sdk-clippy2.log`; first clippy run caught one hex-grouping lint in a test, `sdk-clippy.log`) |
+| fmt | forwarded | FMT_EXIT:0, FMTCHECK_EXIT:0 (`sdk-fmt.log`) |
+| build x2 | scoped-local x1 + forwarded x1, byte-identical | BUILD_EXIT:0 both, sha256 `f88d21ed…503e8e` (`sdk-build2-local.log`, `sdk-build-forwarded.log`); the first forwarded attempt died on the then-stale remote tool, `unknown asset kind "calls"` (`sdk-build1.log`), before both machines rebuilt the pin tool |
+| check | forwarded (HORIZON_SDK_BASE channel) | CHECK_EXIT:0, 0.2.7 native-1/7ec3f5b/e59da90, 64,994 B (`sdk-check.log`) |
+| fits | forwarded | `7ec3f5b  made for`, FITS_EXIT:0 (`sdk-fits-forwarded.log`) |
+| verify-sdk-package | local script | 1/1 verified, VERIFY_EXIT:0 (`verify-sdk-package.log`) |
+| launcher build | forwarded failed exit 7 (remote has no 7ec nightly/export, `launcher-build-forwarded3.log` after two path 127s); released launcher 0.2.109 then refused the SDK `calls` asset exit 10 locally (`launcher-build-local.log`, `launcher-build-local2.log`) → **scoped-local with `HORIZON_LAUNCHER_OVERRIDE`** (pin-built launcher, shared `launcher-pinbuilt-7ec3f5b` retry identical tag) | `native-7ec3f5b-2834ed7c4f2e`, toolbelt 0.2.7 compiled, LAUNCHER_EXIT:0 (`launcher-build-local4.log`) |
+| e2e forwarded | forwarded | E2E_EXIT:1, remote has no 7ec export/nightly (`e2e-forwarded-attempt.log`) |
+| e2e default | scoped-local (offscreen leg; queue 5/5 saturated, 11 waiting) | PASS + `EXIT:0` (`e2e-launcher-0.2.7.log`), control leg included |
+| e2e SELFTEST | scoped-local (same e2e step) | FAIL + `EXIT:1` (`e2e-selftest-0.2.7.log`) |
+
+The package: **64,994 B**, SHA-256
+`f88d21ed10f86a589eb03e5ea4e356a2665f1d5237db68b3cb0c21a72a503e8e`, **38
+entries**, no packed `Cargo.lock`, `uses.json` 474 entries with
+`made_for 7ec3f5b46c2cd06bff377e8080bffef3e7edff19` (new stamped handles:
+`hook:item_model_property` + fields, `method:Hooks::item_model_property`,
+`type:ItemModelPropertyEvent` + fields). Supersedes 0.2.6 (59,871 B,
+SHA-256 `33082c2e829324fd2d25d8467f9bf20c9fa684ccee75be3fa79df07f23046018`
+at `11cd443`). Runtime SHA-256
+`d0e25598b79cba855624792d3ef3ab9ecf0f2fca7e312621eca9bca582e10dff`.
+Held, not published by this slice: the orchestrator appends the Update record
+via the publisher.
+
+Changelog 0.2.7 for the publisher (verbatim):
+
+"Recut to Horizon 7ec3f5b (mixins unchanged; every used surface identical)
+and the dyed belt: a belt with a dye in a crafting grid now crafts one belt
+carrying that exact dyed_color, and the belt draws its tinted dyed model
+whenever the colour is present, keeping its slots and upgrades. Proven in
+game offscreen: belt + one red dye crafts exactly dyed_color 0xB02E26 with
+both ingredients consumed (belt + stone crafts nothing), the dyed belt's
+hover frame draws the red-tinted model against the plain belt's brown, the
+colour assertion inverted under SELFTEST, and every prior leg (radial pick,
+swap key, recipes, anvil upgrades, tooltip) green in the same run. Wearing
+the belt remains blocked: re-gated at 7ec3f5b, no equip/client-readback
+surface has landed."
+
 ## Coverage — every family in the jar
 
 | Family (jar) | State | Where |
@@ -1073,10 +1273,10 @@ Changelog 0.2.6 for the publisher (verbatim):
 | sewing-kit upgrade recipes | not ported | needs `sewingkit`, not in the registry |
 | `key.toolbelt.open` swap key (slot-0 trade, both directions) | tested | 0.2.4 swap leg; re-proven at 0.2.6 in `e2e-launcher-0.2.6.log` both directions with exact readouts and the plain-stack differential (key release now routes through `screen_key_released_pre` + the tick poll while the wheel is open); runtime `swap_decision`/`swap_presses` unit tests |
 | full radial menu screen (pick any belt slot from the R-key wheel) | tested | 0.2.6 leg in `e2e-launcher-0.2.6.log`: `ctl key r down` opens the mod screen, clicking the parsed slot-1 anchor trades the held pickaxe for slot 1's axe with the exact readout (slot 0 kept), plain-stackable pick swaps nothing, Escape cancels, SELFTEST inverts; read-opened `radial-open.png` shows pickaxe/axe icons on tiles 0/1 over the `Tool Belt` hub agreeing with the parsed readout. Upstream's Insert (-1) sector, occupied-only display and `cycle.*` keys remain not ported (documented deviations) |
-| wearing the belt (Curios / own belt slot, `onWornTick`) | not ported | needs an accessory-slot API and the renderer |
-| `IItemInBelt` per-item tick | not ported | no item in this mod implements it; `ItemPart::inventory_tick` is the future shape |
-| dyed belt (dye component model override) | not ported | model/texture carried only for the belt's own model override |
-| custom screen background, player-layer renderer | not ported | client renderer; tier boundary |
+| wearing the belt (Curios / own belt slot, `onWornTick`) | blocked(no worn-belt equip/client-readback surface at 7ec3f5b) | re-gated at 7ec3f5b in the dyed section: no slot registration added (`hook:mod_slot_will_change` unchanged owner-called), `MenuSlotPlace.ModItem` backs contents not equipping, `PlayerRef::inventory` still main-only; gate logs `evidence/toolbelt-wearing/gate-grep.txt` (11cd443) and `evidence/toolbelt-dyedbelt/gate-grep.txt` (7ec3f5b) |
+| `IItemInBelt` per-item tick | blocked(no worn-belt source) | upstream `tickAllSlots` has no consumer in the jar (no item implements `IItemInBelt`); `hook:player_tick_post` dispatch exists but `inventory_tick` enumerates no mod place |
+| dyed belt (dye component model override) | tested | 0.2.7 leg in `e2e-launcher-0.2.7.log`: belt + red dye crafts one `toolbelt:belt` with parsed `minecraft:dyed_color` exactly 11546150 (0xB02E26) and both ingredients consumed (belt + stone null control); read-opened `dyed-belt.png` shows the red-tinted belt icon in slot 7 with a `Dyed` tooltip line agreeing with the parsed component, plain belt brown with no Dyed line; SELFTEST inverts the colour (FAIL/EXIT:1). The 2.2.10 jar's missing dye recipe is recorded under Upstream defects fixed in the dyed section |
+| custom screen background, player-layer renderer | blocked(no worn-belt source) | `hook:register_entity_layers`/`register_layer_definitions` are catalogued at 11cd443 (client, no in-tree precedent) but upstream draws only for a found worn belt; screen background remains the native menu deviation |
 | tooltips (`text.toolbelt.tooltip`, `Upgrades: %s (%s slots)`) | tested | 0.2.5 `ItemPart::tooltip` leg in `e2e-launcher-0.2.5.log`: read-opened hover screenshots show `Upgrades: 7 (9 slots)` verbatim over the parsed size-9 belt, no belt line over a plain pickaxe, name-only over a plain diamond; cropped pixel differential belt 60,940 > diamond 42,196, inverted under SELFTEST (FAIL/EXIT:1); runtime `tooltip_args` unit test |
 | server config: whitelist/blacklist, `allowAllNonStackableItems`, `anvilUpgrading` | not ported | needs `config_files()`/settings; today the port behaves as the AUTO defaults without the sewing kit |
 | hopper/item-capability (`Capabilities.Item`) | not ported | nothing to attach it to without the worn belt |
@@ -1198,25 +1398,28 @@ instead of inserting one."*
 
 ## Files
 
-- `horizon-mod.toml` — the only manifest: `id = "toolbelt"`, `version = "0.2.6"`,
-  `api = "0.2"`, `side = "both"`, `[native]` pinned to `11cd443` / `e59da90`.
+- `horizon-mod.toml` — the only manifest: `id = "toolbelt"`, `version = "0.2.7"`,
+  `api = "0.2"`, `side = "both"`, `[native]` pinned to `7ec3f5b` / `e59da90`.
 - `Cargo.toml` — one crate; the only dependency is `horizon-mod-api` from
   `.horizon/sdk/`.
-- `src/lib.rs` — the one `#[mod_api::horizon_mod] impl Hooks` (15 methods,
-  `anvil_update`, the swap-key routes and the 0.2.6 radial screen hooks among
-  them) and the belt's `ItemPart` (`use_item` plus the 0.2.5 `tooltip`), with
-  8 glue tests.
-- `src/runtime.rs` — the pure engine with its 22 tests (the retired 10 plus the
+- `src/lib.rs` — the one `#[mod_api::horizon_mod] impl Hooks` (16 methods,
+  `anvil_update`, the swap-key routes, the 0.2.6 radial screen hooks and the
+  0.2.7 `item_model_property` among them) and the belt's `ItemPart`
+  (`use_item` plus the 0.2.5 `tooltip`), with 8 glue tests.
+- `src/runtime.rs` — the pure engine with its 24 tests (the retired 10 plus the
   container-bearing rule, the three upgrade rules, the swap-key rules, the
-  tooltip-args rule and the 0.2.6 radial geometry/pick rules).
-- `assets/toolbelt/**` (23 files), `data/toolbelt/**` (4 files) — the carried content
-  (the pouch's model, definition, texture, recipe and lang are part of it).
+  tooltip-args rule, the 0.2.6 radial geometry/pick rules and the 0.2.7
+  dyed-look/dye-mix rules).
+- `assets/toolbelt/**` (25 files), `data/toolbelt/**` (5 files) — the carried content
+  (the pouch's model, definition, texture, recipe and lang, and the dyed
+  belt's model, texture and dye recipe, are part of it).
 - `LICENSE`, `LICENSE-NOTICE.md`, `README.md` — inside the package.
-- `tools/e2e.sh`, `tools/craft_check.py`, `tools/anvil_check.py` — the in-game
-  scenario and its two recipe/menu drivers (they need a launcher-built game).
-- `toolbelt.hmod` — the delivered package, **59,871 B**, SHA-256
-  `33082c2e829324fd2d25d8467f9bf20c9fa684ccee75be3fa79df07f23046018`, 35 entries
-  (0.2.6 at `11cd443`; supersedes the 0.2.5 line in the tooltiprow section).
+- `tools/e2e.sh`, `tools/craft_check.py`, `tools/anvil_check.py`,
+  `tools/dye_check.py` — the in-game scenario and its recipe/menu drivers
+  (they need a launcher-built game).
+- `toolbelt.hmod` — the delivered package, **64,994 B**, SHA-256
+  `f88d21ed10f86a589eb03e5ea4e356a2665f1d5237db68b3cb0c21a72a503e8e`, 38 entries
+  (0.2.7 at `7ec3f5b`; supersedes the 0.2.6 line in the radialmenu section).
 - `FINDINGS.md`, `VALIDATION.md`, this file.
 - Evidence: `../_shared/evidence/toolbelt/` (`sdk-*.log`, `sdk-uses.json`,
   `sdk-sha256.txt`, `upgrade-test-red.log`, `sdk-fresh-clone.md` for determinism and
@@ -1251,15 +1454,22 @@ Skills: superpowers/using-superpowers, brainstorming, writing-plans, test-driven
 
 ## Next slice
 
-Wearing the belt (the coverage row "wearing the belt (Curios / own belt slot,
-`onWornTick`) | not ported"): gate first on an accessory-slot surface at the
-pin — a Curios-API equivalent or an own belt slot with a per-tick worn hook
-and a player-layer renderer, with citations; absent surface is
-`blocked(symbol)`, not a fake slot. It fits the tier (content + machines, plus
-the client renderer half). The in-game assertion that would prove it: equip
-the belt in the worn slot, put a tool in its slot 0, and assert the parsed
-worn-belt readout plus the radial wheel finding the worn belt (pick slot 0
-from the R-key wheel with an empty hand and assert the parsed held stack) —
-plus a not-worn differential where the same wheel finds nothing, inverted
-under `SELFTEST`. Sewing-kit upgrades remain blocked on the `sewingkit` mod
-not being in the registry.
+First, per the blocked-slice rule: re-gate wearing at the next pin before
+other work (watch for a mod-slot registrar, an equip surface for a mod place
+or body slot, and a client worn-belt readback; the gate logs in
+`evidence/toolbelt-wearing/gate-grep.txt` (11cd443) and
+`evidence/toolbelt-dyedbelt/gate-grep.txt` (7ec3f5b) are the checklist —
+`MenuSlotPlace.ModItem` contents-backing and `menu_slot_pickup` are the newest
+near-miss surfaces). The next landed slice after that re-gate is the full
+radial remainder: upstream's Insert (-1) sector and the `cycle.*` keys
+(`key.toolbelt.cycle.left`/`cycle.right`, both lang keys already carried in
+0.2.6's radial deviations). It fits the tier (content + machines, the landed
+client-screen surface generalised: a pick that inserts the held stack into
+the first empty belt slot, and cycle keys that pick the previous/next
+occupied slot). The in-game assertion that would prove it: with the belt
+holding tools in slots 0 and 2 only, the cycle key picks slot 2 then wraps
+to slot 0 (held stack and exact `/toolbelt info` readout parsed each way),
+Insert puts the held tool in the first empty slot leaving occupied slots
+untouched, an empty-hand Insert swaps nothing, inverted under `SELFTEST`.
+Sewing-kit upgrades remain blocked on the `sewingkit` mod not being in the
+registry.

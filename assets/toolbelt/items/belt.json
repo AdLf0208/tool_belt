@@ -1,6 +1,20 @@
 {
   "model": {
-    "model": "toolbelt:item/belt",
-    "type": "minecraft:model"
+    "type": "minecraft:condition",
+    "property": "toolbelt:has_custom_color",
+    "on_true": {
+      "type": "minecraft:model",
+      "model": "toolbelt:item/dyed_belt",
+      "tints": [
+        {
+          "type": "minecraft:dye",
+          "default": -1
+        }
+      ]
+    },
+    "on_false": {
+      "type": "minecraft:model",
+      "model": "toolbelt:item/belt"
+    }
   }
 }

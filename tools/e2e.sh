@@ -36,14 +36,20 @@
 #     the axe and puts the pickaxe in slot 1 with slot 0's pickaxe kept,
 #     exact parsed held stack and readout; a plain stackable picked from
 #     the screen swaps nothing; Escape closes the screen swapping nothing.
-#     SELFTEST=1 inverts the pick (after every prior leg).
+#     (SELFTEST inverts in leg 16, after every prior leg.)
 #  15. the belt's tooltip line: hovering the anvil-upgraded size-9 belt in the
 #      inventory draws `Upgrades: 7 (9 slots)` (read from the screenshot after
 #      the run), a plain tool's hover draws no belt line, and the belt's
 #      tooltip box is strictly larger than a plain diamond's.
+#  16. the dyed belt: a belt and one red dye craft one belt whose parsed
+#      `minecraft:dyed_color` is exactly 0xB02E26 with both ingredients
+#      consumed (belt + stone crafts nothing), and hovering a dyed belt draws
+#      the tinted model — strongly-red icon pixels the plain belt's frame has
+#      none of, read from the screenshots after the run.
+#      SELFTEST=1 inverts the dyed colour in this leg (after every prior leg).
 #
-# SELFTEST=1 inverts the radial pick in leg 14 (after every prior leg has run
-# green in the same run): it proves the assertions are not vacuous.
+# SELFTEST=1 inverts in leg 16 below (after every prior leg has run green
+# in the same run): it proves the assertions are not vacuous.
 set -euo pipefail
 trap 'echo "FAILED at line $LINENO: $BASH_COMMAND" >&2' ERR
 
@@ -247,7 +253,7 @@ echo "$line" | grep -q "minecraft:shulker_box" && fail "a shulker box went into 
 [ "$(count_item minecraft:shulker_box)" = 1 ] || fail "the refused shulker box left the inventory"
 [ "$before" = "$line" ] || fail "the refused shulker box changed the belt: '$before' -> '$line'"
 
-# SELFTEST=1 inverts in the tooltip leg below, after every prior leg has
+# SELFTEST=1 inverts in the dyed leg below, after every prior leg has
 # run green in the same run (see the end of that leg).
 
 say "an extraction that does not fit keeps the tool in the belt"
@@ -594,14 +600,8 @@ line=$(info)
 echo "readout after the radial cancel: $line"
 [ "$line" = "$before" ] || fail "Escape-cancel changed the belt: '$before' -> '$line'"
 
-# SELFTEST=1 inverts the radial pick here (after every prior leg and every
-# radial sub-leg has run green in the same run), so a selftest run proves the
-# pick assertions are not vacuous.
-if [ "$SELFTEST" = 1 ]; then
-    say "SELFTEST: the radial pick must have left the pickaxe held (it did not)"
-    [ "$held_after_pick" = "minecraft:iron_pickaxe" ] \
-        || fail "SELFTEST: picking belt slot 1 from the wheel left the axe held ($held_after_pick), the flipped expectation fails as it must in the radial pick"
-fi
+# SELFTEST=1 inverts in the dyed leg below (after every prior leg, this one
+# included, has run green in the same run).
 
 say "the carried recipes craft in a real crafting table"
 ctl command "clear @s" >/dev/null
@@ -611,6 +611,11 @@ python3 "$PORT/tools/craft_check.py" "$SOCK" "$CTL" 5 64 5 \
     || fail "the carried recipes did not craft"
 
 say "a pouch upgrades a belt to nine slots at an anvil, at the jar's level costs"
+# The anvil script switches the player to survival in The End for the level
+# costs; the dragon kills that fixture mid-chain (dead screen at the
+# nine-slot control, wearing slice 2026-12-14, twice in a row). Resistance
+# keeps it alive, as in the tooltip leg below; it does not touch XP costs.
+ctl command "effect give @s minecraft:resistance 9999 255" >/dev/null
 ctl command "execute in minecraft:the_end run setblock 2 64 0 minecraft:anvil" >/dev/null
 ctl wait 3
 python3 "$PORT/tools/anvil_check.py" "$SOCK" "$CTL" 2 64 0 \
@@ -728,11 +733,116 @@ BOX_BELT=$(tooltip_box_px "$SHOT_DIR/tooltip-belt.png")
 BOX_PICKAXE=$(tooltip_box_px "$SHOT_DIR/tooltip-pickaxe.png")
 BOX_DIAMOND=$(tooltip_box_px "$SHOT_DIR/tooltip-diamond.png")
 echo "  tooltip-box dark pixels: belt(size9)=$BOX_BELT pickaxe(plain tool)=$BOX_PICKAXE diamond(plain)=$BOX_DIAMOND"
-# SELFTEST=1 inverts in the radial leg above (after every prior leg), so a
+# SELFTEST=1 inverts in the dyed leg below (after every prior leg), so a
 # selftest run proves every prior leg green first.
 [ "$BOX_BELT" -gt "$BOX_DIAMOND" ] \
     || fail "the belt tooltip box ($BOX_BELT dark px) is not larger than the plain diamond's ($BOX_DIAMOND dark px) — the Upgrades line was not drawn"
 echo "tooltip PASS: the size-9 belt hover draws a strictly larger tooltip box than the plain diamond's name-only box (parsed geometry, screenshots taken); exact wording is read from the PNGs after the run and must be verbatim 'Upgrades: 7 (9 slots)' with no such line over the plain pickaxe"
+
+say "dyed belt: belt + one red dye crafts the exact dyed_color, and the hovered belt draws tinted"
+# tools/dye_check.py crafts in the table at 5 64 5 (belt + stone first, which
+# must craft nothing), asserts the result slot's parsed output id and its exact
+# dyed_color (one red dye = 0xB02E26), takes the result and asserts both
+# ingredients were consumed, then gives one plain belt as the visual control.
+# Resistance covers the End hover seconds, as in the tooltip leg.
+ctl command "effect give @s minecraft:resistance 9999 255" >/dev/null
+ctl wait 3 >/dev/null
+DYED_OUT=$(python3 "$PORT/tools/dye_check.py" "$SOCK" "$CTL" 5 64 5) \
+    || { echo "$DYED_OUT"; fail "the dyed belt did not craft with its exact dyed_color"; }
+echo "$DYED_OUT"
+DYED_RGB=$(grep -oE 'parsed dyed_color rgb: [0-9]+' <<<"$DYED_OUT" | grep -oE '[0-9]+$' || true)
+echo "  dyed belt parsed dyed_color rgb: $DYED_RGB (want 11546150 = 0xB02E26)"
+[ "$DYED_RGB" = "11546150" ] \
+    || fail "the crafted belt's parsed dyed_color is '$DYED_RGB', not exactly one red dye (0xB02E26)"
+ctl command "gamemode survival @s" >/dev/null
+ctl wait 5 >/dev/null
+ctl command "effect give @s minecraft:resistance 9999 255" >/dev/null
+ctl wait 3 >/dev/null
+ctl open-inventory >/dev/null
+ctl wait 12 >/dev/null
+# Both belts must parse in the inventory screen, told apart only by the
+# dyed_color component: the dyed one carries it, the plain control does not.
+screen_d=""
+for attempt in 1 2 3 4 5 6; do
+    screen_d=$(ctl screen)
+    if jq -e '[.slots[]? | select(.item == "toolbelt:belt" and ((.components // "") | tostring | contains("dyed_color")))] | length == 1' <<<"$screen_d" >/dev/null 2>&1 \
+        && jq -e '[.slots[]? | select(.item == "toolbelt:belt" and (((.components // "") | tostring | contains("dyed_color")) | not))] | length >= 1' <<<"$screen_d" >/dev/null 2>&1; then
+        break
+    fi
+    echo "  dyed inventory parse attempt $attempt incomplete; waiting"
+    ctl wait 10 >/dev/null
+done
+echo "  inventory belts (parsed): $(jq -c '[.slots[]? | select(.item == "toolbelt:belt") | {slot, count, components}]' <<<"$screen_d")"
+DYED_DSLOT=$(jq -r '[.slots[]? | select(.item == "toolbelt:belt" and ((.components // "") | tostring | contains("dyed_color")))][0].slot // empty' <<<"$screen_d")
+PLAIN_DSLOT=$(jq -r '[.slots[]? | select(.item == "toolbelt:belt" and (((.components // "") | tostring | contains("dyed_color")) | not))][0].slot // empty' <<<"$screen_d")
+echo "  screen slots: dyed belt=$DYED_DSLOT plain belt=$PLAIN_DSLOT"
+[ -n "$DYED_DSLOT" ] && [ -n "$PLAIN_DSLOT" ] \
+    || fail "the dyed and plain belts are not both parsed in the inventory screen: $(jq -c '[.slots[]? | select(.item == "toolbelt:belt")]' <<<"$screen_d")"
+ui_d=""
+for attempt in 1 2 3 4 5 6; do
+    ui_d=$(ctl ui)
+    DYED_PT=$(jq -r --arg id "slot-$DYED_DSLOT" '.widgets[]? | select(.id == $id) | (.bounds | if type == "array" then "\((.[0] + .[2] / 2) | floor) \(((.[1] + .[3] / 2) | floor))" else "\((.x + .w / 2) | floor) \(((.y + .h / 2) | floor))" end)' <<<"$ui_d")
+    PLAIN_PT=$(jq -r --arg id "slot-$PLAIN_DSLOT" '.widgets[]? | select(.id == $id) | (.bounds | if type == "array" then "\((.[0] + .[2] / 2) | floor) \(((.[1] + .[3] / 2) | floor))" else "\((.x + .w / 2) | floor) \(((.y + .h / 2) | floor))" end)' <<<"$ui_d")
+    if [ -n "$DYED_PT" ] && [ -n "$PLAIN_PT" ]; then
+        break
+    fi
+    echo "  dyed ui bounds parse attempt $attempt incomplete (dyed='$DYED_PT' plain='$PLAIN_PT'); waiting"
+    ctl wait 10 >/dev/null
+done
+echo "  hover points (parsed ui bounds): dyed belt at $DYED_PT, plain belt at $PLAIN_PT"
+[ -n "$DYED_PT" ] && [ -n "$PLAIN_PT" ] \
+    || fail "no parsed ui bounds for the dyed/plain belt hover slots"
+DYED_DIR=${TOOLBELT_DYED_PNG_DIR:-/tmp/opencode/toolbelt-dyedrow}
+mkdir -p "$DYED_DIR"
+hover_at "$DYED_PT"
+ctl screenshot "$DYED_DIR/dyed-belt.png" >/dev/null 2>&1 || fail "the dyed belt hover screenshot did not run"
+echo "  dyed belt hover screenshot: $DYED_DIR/dyed-belt.png (expect the belt icon in slot $DYED_DSLOT visibly red-tinted, agreeing with the parsed dyed_color 0xB02E26)"
+hover_at "$PLAIN_PT"
+ctl screenshot "$DYED_DIR/plain-belt.png" >/dev/null 2>&1 || fail "the plain belt hover screenshot did not run"
+echo "  plain belt hover screenshot: $DYED_DIR/plain-belt.png (expect the belt icon in slot $PLAIN_DSLOT brown, untinted)"
+ctl close >/dev/null
+ctl wait 6 >/dev/null
+ctl command "gamemode creative @s" >/dev/null
+ctl wait 4 >/dev/null
+for f in dyed-belt plain-belt; do
+    [ -s "$DYED_DIR/$f.png" ] || fail "the $f screenshot is missing or empty: $DYED_DIR/$f.png"
+    echo "  $f.png: $(stat -c%s "$DYED_DIR/$f.png") bytes"
+done
+red_px() { # red_px PNG -> strongly-red pixel count in the inventory region
+    # Same crop as the tooltip leg. Strong red (R-G >= 80 at R >= 90) is the
+    # dyed texture (grayscale, up to white) times red dye's (176,46,38): the
+    # plain belt's browns top out near R-G 42 and the GUI is neutral gray, so
+    # an untinted or undyed draw counts ~0 and the assertion below fails.
+    python3 - "$1" <<'PY'
+import sys
+from PIL import Image
+im = Image.open(sys.argv[1]).convert("RGB")
+px = im.load()
+w, h = im.size
+x0, x1 = int(w * 0.26), int(w * 0.75)
+y0, y1 = int(h * 0.47), int(h * 0.92)
+n = 0
+for y in range(y0, y1):
+    for x in range(x0, x1):
+        r, g, b = px[x, y]
+        if r >= 90 and r - g >= 80 and r - b >= 60:
+            n += 1
+print(n)
+PY
+}
+RED_DYED=$(red_px "$DYED_DIR/dyed-belt.png")
+RED_PLAIN=$(red_px "$DYED_DIR/plain-belt.png")
+echo "  strongly-red pixels in the inventory region: dyed frame=$RED_DYED plain frame=$RED_PLAIN"
+[ "$RED_DYED" -gt "$RED_PLAIN" ] \
+    || fail "the dyed belt hover frame has no more strongly-red pixels ($RED_DYED) than the plain belt's ($RED_PLAIN) — the tinted model was not drawn"
+# SELFTEST=1 inverts the dye assertion here, after every prior leg (radial
+# pick and tooltip included) has run green in the same run.
+if [ "$SELFTEST" = 1 ]; then
+    say "SELFTEST: the dyed belt's colour must be blue (it is red)"
+    [ "$DYED_RGB" = "3949738" ] \
+        || fail "SELFTEST: dyed belt colour is $DYED_RGB (0xB02E26, one red dye), the flipped blue expectation fails as it must in the dyed leg"
+fi
+echo "dyed PASS: belt + stone crafted nothing, belt + one red dye crafted one toolbelt:belt with parsed dyed_color exactly 0xB02E26 and both ingredients consumed, and the dyed belt's hover frame drew the tinted model (strongly-red pixels $RED_DYED vs the plain belt's $RED_PLAIN; the read-opened PNGs must show the red belt icon agreeing with the parsed component)"
 
 if [ -n "$CONTROL_GAME" ]; then
     say "control: the same world on a game without the package"
@@ -755,4 +865,4 @@ if [ -n "$CONTROL_GAME" ]; then
     echo "  without the package: /toolbelt answered nothing"
 fi
 
-echo "PASS: the belt stores tools, refuses stackables, overflow and container-bearing shulker boxes and bundles, shows them in its menu, gives one back on a click, takes an off-hand tool on a right-click by both click paths (right_click_block insert without opening the chest, use_item in the air), opens and refreshes its menu from a block click, sneak-extracts exactly through both paths, trades the held stack with belt slot 0 on the swap key in both directions while a plain stack swaps nothing, opens its radial wheel on the swap key and picks belt slot 1 from the screen (held becomes the axe, the pickaxe lands in slot 1 with slot 0 kept) while a plain stack picked from the screen swaps nothing and Escape cancels, keeps a tool in the belt when the inventory cannot take it, its belt and pouch recipes craft in a table, a pouch takes it from two to nine anvil slots at the jar's level costs, and its tooltip draws the Upgrades line over the size-9 belt (strictly larger box than a plain diamond's, verbatim wording read from the screenshots)"
+echo "PASS: the belt stores tools, refuses stackables, overflow and container-bearing shulker boxes and bundles, shows them in its menu, gives one back on a click, takes an off-hand tool on a right-click by both click paths (right_click_block insert without opening the chest, use_item in the air), opens and refreshes its menu from a block click, sneak-extracts exactly through both paths, trades the held stack with belt slot 0 on the swap key in both directions while a plain stack swaps nothing, opens its radial wheel on the swap key and picks belt slot 1 from the screen (held becomes the axe, the pickaxe lands in slot 1 with slot 0 kept) while a plain stack picked from the screen swaps nothing and Escape cancels, keeps a tool in the belt when the inventory cannot take it, its belt and pouch recipes craft in a table, a belt with one red dye crafts the exact dyed_color 0xB02E26 tinted model while belt + stone crafts nothing, a pouch takes it from two to nine anvil slots at the jar's level costs, and its tooltip draws the Upgrades line over the size-9 belt (strictly larger box than a plain diamond's, verbatim wording read from the screenshots)"
