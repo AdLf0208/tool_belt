@@ -47,6 +47,10 @@
 #      the tinted model — strongly-red icon pixels the plain belt's frame has
 #      none of, read from the screenshots after the run.
 #      SELFTEST=1 inverts in leg 18 below, not here.
+#  19. occupied-only display: the wheel shows occupied slots (plus insert
+#     when the hand is non-empty and not all slots show), and the client
+#     displayEmptySlots=true setting shows every slot with no insert;
+#     SELFTEST inverts the widget labels in that leg.
 #  18. the server config: the game-written toolbelt-server.toml defaults
 #     refuse stone byte-identical; rewritten (whitelist stone, blacklist
 #     pickaxe, allowAllNonStackableItems=false, anvilUpgrading=off) and the
@@ -61,9 +65,9 @@
 #     the first empty slot leaving occupied slots untouched, and with an
 #     empty hand swaps nothing. SELFTEST inverts at the end of this leg.
 #
-# SELFTEST=1 inverts in leg 18 below (after every prior leg has run green
-# in the same run): it proves the assertions are not vacuous. The dyed
-# leg's own SELFTEST inversion was removed when the inversion moved here.
+# SELFTEST=1 inverts in leg 19 below (after every prior leg has run green
+# in the same run): it proves the assertions are not vacuous. Earlier legs'
+# SELFTEST inversions were removed as the inversion moved down.
 set -euo pipefail
 trap 'echo "FAILED at line $LINENO: $BASH_COMMAND" >&2' ERR
 
@@ -525,7 +529,7 @@ echo "  radial slot-1 anchor centre (parsed ui bounds): $PT1"
 RADIAL_DIR=${TOOLBELT_RADIAL_PNG_DIR:-/tmp/opencode/toolbelt-radialmenu}
 mkdir -p "$RADIAL_DIR"
 ctl screenshot "$RADIAL_DIR/radial-open.png" >/dev/null 2>&1 || fail "the radial open screenshot did not run"
-echo "  radial screenshot: $RADIAL_DIR/radial-open.png (expect a wheel: slot 0 pickaxe icon, slot 1 axe icon, insert '+' tile, Tool Belt hub, matching the parsed readout above)"
+echo "  radial screenshot: $RADIAL_DIR/radial-open.png (expect a wheel: slot 0 pickaxe icon, slot 1 axe icon, Tool Belt hub, NO insert tile on a full belt, matching the parsed readout above)"
 ctl click-at $PT1 >/dev/null || fail "the radial sector-1 click failed"
 ctl wait 8 >/dev/null
 ctl key r up >/dev/null 2>&1 || true
@@ -749,6 +753,10 @@ open_wheel_for_insert() {
     echo "  radial widgets (parsed, insert): $(jq -c '[.widgets[]? | {id, label, bounds}]' <<<"$ui_r2")"
     echo "  insert anchor centre (parsed ui bounds): $PTPLUS"
     [ -n "$PTPLUS" ] || fail "no parsed insert-sector anchor in the wheel: $ui_r2"
+    WHEEL_LABELS=$(jq -r '[.widgets[]? | .label // empty] | join(",")' <<<"$ui_r2")
+    echo "  wheel widget labels (parsed, insert): $WHEEL_LABELS"
+    [ "$WHEEL_LABELS" = "0,2,+" ] \
+        || fail "the wheel does not show exactly slots 0, 2 and insert (labels: $WHEEL_LABELS)"
 }
 open_wheel_for_insert
 ctl screenshot "$RADIAL_DIR/radial-insert.png" >/dev/null 2>&1 || fail "the insert wheel screenshot did not run"
@@ -783,21 +791,31 @@ ctl wait 15 >/dev/null
 screen_now=$(ctl state | jq -r '.screen // ""')
 echo "screen with the wheel open (empty-hand insert): $screen_now"
 [ "$screen_now" = "mod" ] || fail "the radial wheel did not open for the empty-hand insert (screen=$screen_now)"
-PTPLUS=""
+WHEEL_LABELS=""
 for attempt in 1 2 3 4 5 6; do
     ui_r2=$(ctl ui)
-    PTPLUS=$(radial_anchor_plus "$ui_r2")
-    if [ -n "$PTPLUS" ]; then
+    WHEEL_LABELS=$(jq -r '[.widgets[]? | .label // empty] | join(",")' <<<"$ui_r2")
+    if [ -n "$WHEEL_LABELS" ]; then
         break
     fi
-    echo "  insert anchor parse attempt $attempt (empty hand) has no '+' anchor yet; waiting"
+    echo "  wheel label parse attempt $attempt (empty hand) has no widgets yet; waiting"
     ctl wait 10 >/dev/null
 done
-[ -n "$PTPLUS" ] || fail "no parsed insert-sector anchor for the empty-hand insert: $ui_r2"
-ctl click-at $PTPLUS >/dev/null || fail "the empty-hand insert sector click failed"
-ctl wait 8 >/dev/null
+echo "  wheel widget labels (parsed, empty hand): $WHEEL_LABELS"
+[ "$WHEEL_LABELS" = "0,1,2" ] \
+    || fail "the empty-hand wheel does not hide the insert sector (labels: $WHEEL_LABELS, expected exactly occupied slots 0, 1 and 2)"
+ctl screenshot "$RADIAL_DIR/radial-emptyhand.png" >/dev/null 2>&1 || fail "the empty-hand wheel screenshot did not run"
+echo "  radial empty-hand screenshot: $RADIAL_DIR/radial-emptyhand.png (expect occupied tiles 0, 1 and 2 only, no '+' insert tile)"
+ctl key esc tap >/dev/null || fail "ctl key esc tap (empty-hand insert) was refused"
+ctl wait 6 >/dev/null
 ctl key r up >/dev/null 2>&1 || true
-ctl wait 5 >/dev/null
+ctl wait 4 >/dev/null
+screen_now=$(ctl state | jq -r '.screen // ""')
+echo "screen after Escape (empty-hand insert): $screen_now"
+[ "$screen_now" = "playing" ] || fail "Escape did not close the empty-hand wheel (screen=$screen_now)"
+# The insert action itself stays inert with an empty hand.
+ctl chat "/toolbelt insert" >/dev/null
+ctl wait 4
 held_now=$(ctl inventory | jq -r '.held.item // empty')
 echo "held after the empty-hand insert: '${held_now:-none}'"
 [ -z "$held_now" ] || fail "the empty-hand insert put a stack in hand: $held_now"
@@ -1108,10 +1126,8 @@ echo "readout after the configured stone put: $line"
     || fail "the whitelisted stone did not enter the belt exactly: $line"
 [ "$(count_item minecraft:stone)" = 63 ] \
     || fail "the configured stone put did not drop the stone count 64->63 (count=$(count_item minecraft:stone))"
-if [ "$SELFTEST" = 1 ]; then
-    [ "$line" != "toolbelt:belt size=2 slots=1/2 contents=[0:minecraft:stone(1)]" ] \
-        || fail "SELFTEST: the whitelisted stone entered the belt (observed readout: '$line'), the config check is alive"
-fi
+# SELFTEST=1 no longer inverts here: the inversion moved to the client
+# display leg below (after every prior leg, this one included, green).
 # allowAllNonStackableItems=false refuses an unlisted non-stackable...
 ctl chat "/toolbelt put minecraft:iron_axe 1" >/dev/null
 ctl wait 4
@@ -1157,6 +1173,83 @@ echo "  anvil result with anvilUpgrading=off: '${anvil_result:-none}'"
 ctl close >/dev/null 2>&1 || true
 echo "config PASS: defaults refused stone byte-identical; whitelist=[stone] admitted exactly one stone (count 64->63) with allowAllNonStackableItems=false, the unlisted axe and blacklisted pickaxe stayed refused, and anvilUpgrading=off gave no anvil result"
 
+say "client display config: displayEmptySlots=true across a relaunch shows every slot and hides insert"
+CLIENT_CFG=""
+for f in $(find "$SCRATCH" -name 'toolbelt-client.toml'); do CLIENT_CFG=$f; done
+[ -n "$CLIENT_CFG" ] || fail "no toolbelt-client.toml was written under $SCRATCH (client config registration missing)"
+echo "  client config file: $CLIENT_CFG"
+grep -E '^displayEmptySlots =' "$CLIENT_CFG" || true
+grep -qx 'displayEmptySlots = false' "$CLIENT_CFG" || fail "the written default displayEmptySlots is not false: $CLIENT_CFG"
+ctl quit >/dev/null 2>&1 || true
+sleep 2
+# The server-config leg left its rewritten settings in this scratch home;
+# reset them so the belt seed below inserts under the defaults.
+SERVER_CFG=""
+for f in $(find "$SCRATCH" -name 'toolbelt-server.toml'); do SERVER_CFG=$f; done
+[ -n "$SERVER_CFG" ] || fail "no toolbelt-server.toml found to reset for the display leg"
+sed -i 's/^whitelist = .*/whitelist = []/' "$SERVER_CFG"
+sed -i 's/^blacklist = .*/blacklist = []/' "$SERVER_CFG"
+sed -i 's/^allowAllNonStackableItems = .*/allowAllNonStackableItems = true/' "$SERVER_CFG"
+sed -i 's/^anvilUpgrading = .*/anvilUpgrading = auto/' "$SERVER_CFG"
+sed -i 's/^displayEmptySlots = .*/displayEmptySlots = true/' "$CLIENT_CFG"
+grep -E '^displayEmptySlots =' "$CLIENT_CFG" || true
+rm -f "$SOCK"
+"$CTL" --socket "$SOCK" launch \
+    --game "$GAME" --world ToolBeltE2E --seed 20261109 --creative --offscreen --wait \
+    --game-dir "$SCRATCH/game" --resources "$RES"
+ctl wait-ready 180
+ctl command "execute in minecraft:the_end run tp @s 0.5 64 0.5" >/dev/null
+ctl wait 5
+ctl command "execute in minecraft:the_end run fill -8 63 -8 8 63 8 minecraft:stone" >/dev/null
+ctl command "execute in minecraft:the_end run fill -8 64 -8 8 72 8 minecraft:air" >/dev/null
+ctl wait 3
+ctl command "clear @s" >/dev/null
+ctl command "item replace entity @s hotbar.0 with $BELT 1" >/dev/null
+ctl give minecraft:iron_pickaxe 1 >/dev/null
+ctl give minecraft:iron_axe 1 >/dev/null
+ctl wait 4
+select_belt
+ctl chat "/toolbelt put minecraft:iron_pickaxe 1" >/dev/null
+ctl wait 4
+line=$(info)
+echo "readout before the displayEmptySlots wheel: $line"
+[ "$line" = "toolbelt:belt size=2 slots=1/2 contents=[0:minecraft:iron_pickaxe(1)]" ] \
+    || fail "the belt before the displayEmptySlots wheel is not exactly pickaxe slot 0: $line"
+ctl select minecraft:iron_axe >/dev/null
+ctl wait 3
+held_now=$(ctl inventory | jq -r '.held.item // empty')
+echo "held before the displayEmptySlots wheel: $held_now"
+[ "$held_now" = "minecraft:iron_axe" ] || fail "the axe is not held before the displayEmptySlots wheel: $held_now"
+ctl key r down >/dev/null || fail "ctl key r down (displayEmptySlots) was refused"
+ctl wait 15 >/dev/null
+screen_now=$(ctl state | jq -r '.screen // ""')
+echo "screen with the wheel open (displayEmptySlots=true): $screen_now"
+[ "$screen_now" = "mod" ] || fail "the radial wheel did not open for the displayEmptySlots leg (screen=$screen_now)"
+WHEEL_LABELS=""
+for attempt in 1 2 3 4 5 6; do
+    ui_r3=$(ctl ui)
+    WHEEL_LABELS=$(jq -r '[.widgets[]? | .label // empty] | join(",")' <<<"$ui_r3")
+    if [ -n "$WHEEL_LABELS" ]; then
+        break
+    fi
+    echo "  wheel label parse attempt $attempt (displayEmptySlots) has no widgets yet; waiting"
+    ctl wait 10 >/dev/null
+done
+echo "  wheel widget labels (parsed, displayEmptySlots=true): $WHEEL_LABELS"
+[ "$WHEEL_LABELS" = "0,1" ] \
+    || fail "displayEmptySlots=true does not show exactly slots 0 and 1 with no insert (labels: $WHEEL_LABELS)"
+ctl screenshot "$RADIAL_DIR/radial-displayempty.png" >/dev/null 2>&1 || fail "the displayEmptySlots wheel screenshot did not run"
+echo "  radial displayEmptySlots screenshot: $RADIAL_DIR/radial-displayempty.png (expect tile 0 with the pickaxe icon, tile 1 empty with no icon, Tool Belt hub, NO '+' tile)"
+ctl key esc tap >/dev/null || fail "ctl key esc tap (displayEmptySlots) was refused"
+ctl wait 6 >/dev/null
+ctl key r up >/dev/null 2>&1 || true
+ctl wait 4 >/dev/null
+if [ "$SELFTEST" = 1 ]; then
+    [ "$WHEEL_LABELS" = "0,+" ] \
+        || fail "SELFTEST: displayEmptySlots=true showed widgets '$WHEEL_LABELS' (flipped expectation '0,+' fails as it must), the visibility check is alive"
+fi
+echo "display PASS: displayEmptySlots=true shows every slot (labels 0,1) and hides insert, where the false default showed occupied slots plus insert"
+
 if [ -n "$CONTROL_GAME" ]; then
     say "control: the same world on a game without the package"
     ctl quit >/dev/null 2>&1 || true
@@ -1178,4 +1271,4 @@ if [ -n "$CONTROL_GAME" ]; then
     echo "  without the package: /toolbelt answered nothing"
 fi
 
-echo "PASS: the belt stores tools, refuses stackables, overflow and container-bearing shulker boxes and bundles, shows them in its menu, gives one back on a click, takes an off-hand tool on a right-click by both click paths (right_click_block insert without opening the chest, use_item in the air), opens and refreshes its menu from a block click, sneak-extracts exactly through both paths, trades the held stack with belt slot 0 on the swap key in both directions while a plain stack swaps nothing, opens its radial wheel on the swap key and picks belt slot 1 from the screen (held becomes the axe, the pickaxe lands in slot 1 with slot 0 kept) while a plain stack picked from the screen swaps nothing and Escape cancels, keeps a tool in the belt when the inventory cannot take it, its belt and pouch recipes craft in a table, a belt with one red dye crafts the exact dyed_color 0xB02E26 tinted model while belt + stone crafts nothing, a pouch takes it from two to nine anvil slots at the jar's level costs, and its tooltip draws the Upgrades line over the size-9 belt (strictly larger box than a plain diamond's, verbatim wording read from the screenshots), and its server config defaults refuse stone while a rewritten whitelist admits it exactly with the flag off, the blacklist refusing its pickaxe and anvilUpgrading=off giving no anvil result across a relaunch"
+echo "PASS: the belt stores tools, refuses stackables, overflow and container-bearing shulker boxes and bundles, shows them in its menu, gives one back on a click, takes an off-hand tool on a right-click by both click paths (right_click_block insert without opening the chest, use_item in the air), opens and refreshes its menu from a block click, sneak-extracts exactly through both paths, trades the held stack with belt slot 0 on the swap key in both directions while a plain stack swaps nothing, opens its radial wheel on the swap key and picks belt slot 1 from the screen (held becomes the axe, the pickaxe lands in slot 1 with slot 0 kept) while a plain stack picked from the screen swaps nothing and Escape cancels, keeps a tool in the belt when the inventory cannot take it, its belt and pouch recipes craft in a table, a belt with one red dye crafts the exact dyed_color 0xB02E26 tinted model while belt + stone crafts nothing, a pouch takes it from two to nine anvil slots at the jar's level costs, and its tooltip draws the Upgrades line over the size-9 belt (strictly larger box than a plain diamond's, verbatim wording read from the screenshots), and its server config defaults refuse stone while a rewritten whitelist admits it exactly with the flag off, the blacklist refusing its pickaxe and anvilUpgrading=off giving no anvil result across a relaunch, and its wheel shows occupied slots only (insert hidden with an empty hand or a full belt) while displayEmptySlots=true shows every slot"

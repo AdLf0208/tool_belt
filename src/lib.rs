@@ -36,10 +36,10 @@ use crate::runtime::{
     CYCLE_NEXT_COMMAND, CYCLE_PREV_COMMAND, CYCLE_RIGHT_KEY_DEFAULT, CYCLE_RIGHT_KEY_ID,
     CycleDirection, DEFAULT_SIZE, DYED_COLOR_COMPONENT, HAS_CUSTOM_COLOR_PROPERTY, INSERT_COMMAND,
     Insertion, POUCH_ITEM, Policy, SWAP_COMMAND, SWAP_KEY_DEFAULT, SWAP_KEY_ID, ServerConfig,
-    SwapDecision, TOOLTIP_KEY, allows, clamp_size, cycle_target, dyed_look, find_insertion,
-    format_config, insert_target, is_upgrade_material, parse_config, pick_command,
-    pick_decision_with, sector_at, sector_center, slot_count, tooltip_args, upgrade_cost,
-    upgraded_size,
+    SwapDecision, TOOLTIP_KEY, VisibleSector, allows, clamp_size, cycle_target, dyed_look,
+    find_insertion, format_client_config, format_config, insert_target, is_upgrade_material,
+    parse_config, parse_display_empty_slots, pick_command, pick_decision_with, sector_at,
+    sector_center, slot_count, tooltip_args, upgrade_cost, upgraded_size, visible_sectors,
 };
 
 /// The two custom component ids, registered before content loads.
@@ -73,6 +73,10 @@ const ROOT: &str = "toolbelt";
 /// The server settings file (`config/toolbelt-server.toml`, upstream's
 /// `ModConfig.Type.SERVER` name for this mod id).
 const CONFIG_FILE: &str = "toolbelt-server.toml";
+
+/// The client settings file (`config/toolbelt-client.toml`, upstream's
+/// `ModConfig.Type.CLIENT` name for this mod id).
+const CLIENT_CONFIG_FILE: &str = "toolbelt-client.toml";
 const TAKE_DEFAULT: u32 = 64;
 
 const HELP: [&str; 10] = [
@@ -168,7 +172,9 @@ struct RadialScreen {
     widgets: Widgets,
     buttons: Vec<WidgetId>,
     size: [f32; 2],
-    slots: usize,
+    /// The sectors currently drawn, in wheel order (rebuilt when the belt,
+    /// the hand or the display setting changes them).
+    visible: Vec<VisibleSector>,
 }
 
 /// What a session remembers: the menu a right click queued for the next server
@@ -195,6 +201,9 @@ struct State {
     /// The server settings (`toolbelt-server.toml`), defaults until
     /// `config_loading` hands the file's text back.
     config: ServerConfig,
+    /// Upstream's client `displayEmptySlots` (default false): show every
+    /// belt slot even when empty, instead of occupied slots only.
+    display_empty_slots: bool,
 }
 
 /// What the client tick does with a wheel action its hooks queued: trade the
@@ -540,10 +549,13 @@ impl Hooks for Mod {
             return Flow::Continue;
         }
         let centre = [radial.size[0] / 2.0, radial.size[1] / 2.0];
-        // The wheel has one sector per belt slot plus the insert sector last.
-        match sector_at(event.screen.mouse, centre, radial.slots + 1) {
-            Some(sector) if sector == radial.slots => state.radial_insert = true,
-            Some(slot) => state.radial_pick = Some(slot),
+        // The wheel's sectors are the currently visible ones (occupied slots
+        // and maybe insert); the pressed sector queues that sector's action.
+        match sector_at(event.screen.mouse, centre, radial.visible.len())
+            .and_then(|sector| radial.visible.get(sector).copied())
+        {
+            Some(VisibleSector::Insert) => state.radial_insert = true,
+            Some(VisibleSector::Slot(slot)) => state.radial_pick = Some(slot),
             None => state.radial_close = true,
         }
         Flow::Cancel
@@ -562,12 +574,16 @@ impl Hooks for Mod {
         // The belt's stacks as this client sees them, read before any lock is
         // held; the belt may sit in any main-inventory slot.
         let stacks = read_local_belt_slots(host);
-        let count = stacks.len();
-        // One sector per belt slot, plus the insert sector always shown last
-        // (the 0.2.8 gate deviation: this port shows every slot, so the
-        // insert action stays reachable even with an empty hand, where it
-        // then swaps nothing server-side).
-        let sectors = count + 1;
+        // Upstream visibility: occupied slots only (unless the client
+        // displayEmptySlots setting shows every slot), plus the insert
+        // sector when its conditions hold (RadialMenuScreen.java:229-264).
+        let occupied: Vec<bool> = stacks.iter().map(Option::is_some).collect();
+        let visible = visible_sectors(
+            &occupied,
+            local_hand_nonempty(host),
+            locked(&self.state).display_empty_slots,
+        );
+        let sectors = visible.len();
         let draw = &mut *event.draw;
         let size = draw.size();
         let centre = [size[0] / 2.0, size[1] / 2.0];
@@ -577,14 +593,14 @@ impl Hooks for Mod {
             return;
         };
         radial.size = size;
-        if radial.buttons.len() != sectors {
+        if radial.visible != visible {
             radial.widgets = Widgets::new();
-            radial.buttons = (0..sectors)
-                .map(|index| {
-                    let label = if index == count {
-                        "+".to_owned()
-                    } else {
-                        index.to_string()
+            radial.buttons = visible
+                .iter()
+                .map(|sector| {
+                    let label = match sector {
+                        VisibleSector::Slot(slot) => slot.to_string(),
+                        VisibleSector::Insert => "+".to_owned(),
                     };
                     radial.widgets.add_button(Button::new(
                         [0.0, 0.0, RADIAL_ANCHOR_EDGE, RADIAL_ANCHOR_EDGE],
@@ -592,7 +608,7 @@ impl Hooks for Mod {
                     ))
                 })
                 .collect();
-            radial.slots = count;
+            radial.visible = visible.clone();
         }
         draw.fill([0.0, 0.0, size[0], size[1]], RADIAL_DIM);
         for (index, button) in radial.buttons.iter().enumerate() {
@@ -609,7 +625,7 @@ impl Hooks for Mod {
         if radial.widgets.draw(draw, host, event.screen.mouse).is_err() {
             return;
         }
-        for (index, stack) in stacks.iter().enumerate() {
+        for (index, sector) in visible.iter().enumerate() {
             let at = sector_center(index, sectors, centre);
             let colour = if hovered == Some(index) {
                 RADIAL_TILE_HOVER
@@ -625,56 +641,48 @@ impl Hooks for Mod {
                 ],
                 colour,
             );
-            if let Some(stack) = stack {
-                draw.item_stack(
-                    stack,
-                    [
-                        at[0] - RADIAL_ICON_EDGE / 2.0,
-                        at[1] - RADIAL_ICON_EDGE / 2.0,
-                    ],
-                    RADIAL_ICON_EDGE,
-                );
+            match sector {
+                VisibleSector::Slot(slot) => {
+                    if let Some(Some(stack)) = stacks.get(*slot) {
+                        draw.item_stack(
+                            stack,
+                            [
+                                at[0] - RADIAL_ICON_EDGE / 2.0,
+                                at[1] - RADIAL_ICON_EDGE / 2.0,
+                            ],
+                            RADIAL_ICON_EDGE,
+                        );
+                    }
+                    let label = slot.to_string();
+                    let label_width = draw.text_width(&label);
+                    draw.text(
+                        &label,
+                        [
+                            at[0] - label_width / 2.0,
+                            at[1] + RADIAL_TILE_EDGE / 2.0 + 2.0,
+                        ],
+                        RADIAL_LABEL,
+                        true,
+                    );
+                }
+                // The insert sector: a `+` tile (upstream's insert item
+                // shows the held stack's icon; the plus keeps it readable).
+                VisibleSector::Insert => {
+                    let plus_width = draw.text_width("+");
+                    draw.text(
+                        "+",
+                        [at[0] - plus_width / 2.0, at[1] - 4.0],
+                        RADIAL_LABEL,
+                        true,
+                    );
+                }
             }
-            let label = index.to_string();
-            let label_width = draw.text_width(&label);
-            draw.text(
-                &label,
-                [
-                    at[0] - label_width / 2.0,
-                    at[1] + RADIAL_TILE_EDGE / 2.0 + 2.0,
-                ],
-                RADIAL_LABEL,
-                true,
-            );
         }
-        // The insert sector, always the last one: a `+` tile (upstream's
-        // insert item shows the held stack's icon; the plus keeps the sector
-        // readable with an empty hand, where insert must swap nothing).
-        let at = sector_center(count, sectors, centre);
-        let colour = if hovered == Some(count) {
-            RADIAL_TILE_HOVER
-        } else {
-            RADIAL_TILE
-        };
-        draw.fill(
-            [
-                at[0] - RADIAL_TILE_EDGE / 2.0,
-                at[1] - RADIAL_TILE_EDGE / 2.0,
-                RADIAL_TILE_EDGE,
-                RADIAL_TILE_EDGE,
-            ],
-            colour,
-        );
-        let plus_width = draw.text_width("+");
+        // Upstream's hub: EMPTY when no item is visible, else the title.
+        let hub = if visible.is_empty() { "EMPTY" } else { TITLE };
+        let title_width = draw.text_width(hub);
         draw.text(
-            "+",
-            [at[0] - plus_width / 2.0, at[1] - 4.0],
-            RADIAL_LABEL,
-            true,
-        );
-        let title_width = draw.text_width(TITLE);
-        draw.text(
-            TITLE,
+            hub,
             [centre[0] - title_width / 2.0, centre[1] - 4.0],
             RADIAL_LABEL,
             true,
@@ -834,6 +842,10 @@ impl Hooks for Mod {
         )
         .file(CONFIG_FILE);
         event.configs.push(config);
+        // The client display setting (upstream's CLIENT `displayEmptySlots`).
+        let client = ModConfig::new(ROOT, ConfigKind::Client, &format_client_config(false))
+            .file(CLIENT_CONFIG_FILE);
+        event.configs.push(client);
     }
 
     fn config_loading(&self, _host: HostSide, event: &mut ConfigLoadingEvent<'_>) {
@@ -922,10 +934,16 @@ impl Mod {
     /// Keeps our settings slot in step with the server file the game loaded
     /// (another mod's file leaves it alone).
     fn read_config(&self, file: &ConfigFile) {
-        if file.mod_id != ROOT || file.file != CONFIG_FILE {
+        if file.mod_id != ROOT {
             return;
         }
-        locked(&self.state).config = parse_config(&file.text);
+        match file.file.as_str() {
+            CONFIG_FILE => locked(&self.state).config = parse_config(&file.text),
+            CLIENT_CONFIG_FILE => {
+                locked(&self.state).display_empty_slots = parse_display_empty_slots(&file.text);
+            }
+            _ => {}
+        }
     }
 
     /// Opens the radial wheel over the world, if this client carries a belt
@@ -933,33 +951,21 @@ impl Mod {
     /// and the open happen before the state lock is taken; the lock then only
     /// stores the wheel.
     fn open_radial(&self, host: &mut dyn ClientHost) {
-        let Some(belt) = local_belt(host) else {
+        if local_belt(host).is_none() {
             return;
-        };
-        let count = slot_count(belt_size(&belt));
+        }
         if !host.mod_screen_open(ROOT) {
             return;
         }
-        let mut widgets = Widgets::new();
-        let buttons = (0..count + 1)
-            .map(|index| {
-                let label = if index == count {
-                    "+".to_owned()
-                } else {
-                    index.to_string()
-                };
-                widgets.add_button(Button::new(
-                    [0.0, 0.0, RADIAL_ANCHOR_EDGE, RADIAL_ANCHOR_EDGE],
-                    Text::literal(label),
-                ))
-            })
-            .collect();
+        // The visible sectors (and their anchor buttons) are built by the
+        // render hook, which re-reads the belt, the hand and the display
+        // setting every frame.
         let mut state = locked(&self.state);
         state.radial = Some(RadialScreen {
-            widgets,
-            buttons,
+            widgets: Widgets::new(),
+            buttons: Vec::new(),
             size: [0.0, 0.0],
-            slots: count,
+            visible: Vec::new(),
         });
         state.radial_pick = None;
         state.radial_insert = false;
@@ -980,6 +986,17 @@ fn local_belt(host: &dyn ClientHost) -> Option<ItemStack> {
         .inventory(host)?
         .into_iter()
         .find(|stack| is_belt(host, stack))
+}
+
+/// Whether the local player's main hand holds a stack, as this client sees
+/// it (the insert sector's visibility input).
+fn local_hand_nonempty(host: &dyn ClientHost) -> bool {
+    let Some(player) = host.local_player() else {
+        return false;
+    };
+    host.living(player.entity())
+        .and_then(|living| living.hand_item(host, Hand::Main))
+        .is_some_and(|stack| stack.count() > 0)
 }
 
 /// The local belt's stored stacks by slot, for drawing the wheel; empty when

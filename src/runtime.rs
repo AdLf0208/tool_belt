@@ -454,6 +454,67 @@ pub fn pick_decision_with(
     swap_decision_with(policy, held, stored)
 }
 
+/// One sector the radial wheel draws, in wheel order: a belt slot, or the
+/// insert sector (always last when shown).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VisibleSector {
+    Slot(usize),
+    Insert,
+}
+
+/// Upstream's wheel visibility (`RadialMenuScreen.java:229-236,264`): a slot
+/// sector shows iff the slot is occupied or `display_empty_slots` is on; the
+/// insert sector shows iff empty slots are hidden, not every slot is already
+/// visible, and the hand is non-empty. `occupied` holds one flag per belt
+/// slot. An empty result draws no sector (upstream's EMPTY hub).
+pub fn visible_sectors(
+    occupied: &[bool],
+    hand_nonempty: bool,
+    display_empty_slots: bool,
+) -> Vec<VisibleSector> {
+    let mut visible: Vec<VisibleSector> = occupied
+        .iter()
+        .enumerate()
+        .filter_map(|(index, &slot_occupied)| {
+            (slot_occupied || display_empty_slots).then_some(VisibleSector::Slot(index))
+        })
+        .collect();
+    let all_visible = visible.len() == occupied.len();
+    if !display_empty_slots && !all_visible && hand_nonempty {
+        visible.push(VisibleSector::Insert);
+    }
+    visible
+}
+
+/// Upstream's client `displayEmptySlots` key (default `false`,
+/// `ConfigData.java:189-192`) from the client settings file's text; a
+/// malformed value keeps the default.
+pub fn parse_display_empty_slots(text: &str) -> bool {
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some((key, value)) = line.split_once('=')
+            && key.trim() == "displayEmptySlots"
+        {
+            return value.trim() == "true";
+        }
+    }
+    false
+}
+
+/// The client settings file the game writes when `toolbelt-client.toml` is
+/// missing: upstream's display key at this port's default.
+pub fn format_client_config(display_empty_slots: bool) -> String {
+    format!(
+        "# Tool Belt (Horizon) - client settings.\n\
+         # Always display all the slots, even when empty (and allow choosing\n\
+         # which empty slot to insert into).\n\
+         displayEmptySlots = {display_empty_slots}\n"
+    )
+}
+
 /// Upstream's cycle keybinds (`key.toolbelt.cycle.left`/`cycle.right`), with
 /// reachable defaults for this port: upstream registers both unbound, so
 /// comma/period are the port's deviation (rebindable), left meaning previous.
@@ -1100,6 +1161,55 @@ mod tests {
         assert_eq!(cycle_target(&[true], Some(0), CycleDirection::Next), Some(0));
         assert_eq!(cycle_target(&[false, false], None, CycleDirection::Next), None);
         assert_eq!(cycle_target(&[], Some(0), CycleDirection::Previous), None);
+    }
+
+    #[test]
+    fn only_occupied_slots_and_the_insert_sector_show_by_default() {
+        // Upstream visibility (RadialMenuScreen.java:229-236,264) at the
+        // displayEmptySlots=false default: a slot shows iff occupied; the
+        // insert sector shows iff the hand is non-empty and not every slot
+        // is already visible. Tools in slots 0 and 2 of nine, tool in hand:
+        use VisibleSector::{Insert, Slot};
+        let occupied = [true, false, true, false, false, false, false, false, false];
+        assert_eq!(
+            visible_sectors(&occupied, true, false),
+            vec![Slot(0), Slot(2), Insert]
+        );
+        assert_eq!(
+            visible_sectors(&occupied, false, false),
+            vec![Slot(0), Slot(2)],
+            "an empty hand hides the insert sector"
+        );
+        assert_eq!(
+            visible_sectors(&[true, true], true, false),
+            vec![Slot(0), Slot(1)],
+            "a full belt hides insert even with a tool in hand"
+        );
+        assert_eq!(
+            visible_sectors(&[false, false], true, false),
+            vec![Insert],
+            "an empty belt with a tool in hand shows only insert"
+        );
+        assert_eq!(visible_sectors(&[false, false], false, false), Vec::new());
+        assert_eq!(visible_sectors(&[], true, false), Vec::new());
+        assert_eq!(
+            visible_sectors(&occupied, true, true),
+            (0..9).map(Slot).collect::<Vec<_>>(),
+            "displayEmptySlots=true shows every slot and never insert"
+        );
+    }
+
+    #[test]
+    fn the_client_config_carries_display_empty_slots() {
+        assert!(!parse_display_empty_slots(""));
+        assert!(!parse_display_empty_slots("# comment\ndisplayEmptySlots = false\n"));
+        assert!(parse_display_empty_slots("displayEmptySlots = true\n"));
+        assert!(
+            !parse_display_empty_slots("displayEmptySlots = perhaps\n"),
+            "a malformed value keeps the upstream default false"
+        );
+        assert!(format_client_config(true).contains("displayEmptySlots = true"));
+        assert!(format_client_config(false).contains("displayEmptySlots = false"));
     }
 
     #[test]
