@@ -133,12 +133,7 @@ pub const SWAP_COMMAND: &str = "/toolbelt swap";
 
 /// Whether a key event is a press of the swap keybind's bound key, by its
 /// physical name or the name the keyboard layout produced for it.
-pub fn swap_presses(
-    bound: Option<&str>,
-    key: &str,
-    layout_key: Option<&str>,
-    press: bool,
-) -> bool {
+pub fn swap_presses(bound: Option<&str>, key: &str, layout_key: Option<&str>, press: bool) -> bool {
     press
         && bound
             .is_some_and(|bound| bound == key || layout_key.is_some_and(|layout| bound == layout))
@@ -166,6 +161,74 @@ pub fn swap_decision(held: Option<&BeltStack>, slot0: Option<&BeltStack>) -> Swa
         None if slot0.is_some() => SwapDecision::Exchange,
         None => SwapDecision::Nothing,
     }
+}
+
+/// The radial wheel's radii in GUI pixels (`GenericRadialMenu`): the ring
+/// runs from 30 to 60 around the hub, and the items sit at the mid-radius 45.
+pub const RADIAL_RADIUS_IN: f32 = 30.0;
+pub const RADIAL_RADIUS_OUT: f32 = 60.0;
+pub const RADIAL_ITEM_RADIUS: f32 = 45.0;
+
+/// The chat line a radial sector pick sends as the player's own chat, so the
+/// server runs the swap acting-player-scoped (`run_mod_command`), exactly as
+/// the slot-0 swap key's line does.
+pub fn pick_command(slot: usize) -> String {
+    format!("/toolbelt pick {slot}")
+}
+
+/// Upstream's sector angle (`GenericRadialMenu.getAngleFor`): slot `index` of
+/// `count` is centred on `((index/count)+0.25)*2PI+PI`; fractional indices
+/// give the sector edges. `count` must be non-zero.
+pub fn radial_angle(index: f64, count: f64) -> f64 {
+    ((index / count) + 0.25) * std::f64::consts::TAU + std::f64::consts::PI
+}
+
+/// Where slot `index` of `count` is drawn: on the item ring (mid-radius 45)
+/// at its sector's centre angle, around the wheel hub `centre`.
+pub fn sector_center(index: usize, count: usize, centre: [f32; 2]) -> [f32; 2] {
+    let angle = radial_angle(index as f64, count as f64);
+    [
+        centre[0] + RADIAL_ITEM_RADIUS * angle.cos() as f32,
+        centre[1] + RADIAL_ITEM_RADIUS * angle.sin() as f32,
+    ]
+}
+
+/// The sector under the pointer `mouse` around hub `centre`, by upstream's
+/// `processMouse` rule: the pointer's angle (normalised into the wheel's
+/// sweep, which starts at `angle(-0.5)`) falls in a sector, and its distance
+/// is inside the ring `[RADIAL_RADIUS_IN, RADIAL_RADIUS_OUT)`. The hub and
+/// everything outside the ring pick nothing — upstream's click-outside cancel.
+pub fn sector_at(mouse: [f32; 2], centre: [f32; 2], count: usize) -> Option<usize> {
+    if count == 0 {
+        return None;
+    }
+    let dx = mouse[0] - centre[0];
+    let dy = mouse[1] - centre[1];
+    let distance = (dx * dx + dy * dy).sqrt();
+    if !(RADIAL_RADIUS_IN..RADIAL_RADIUS_OUT).contains(&distance) {
+        return None;
+    }
+    let count = count as f64;
+    let mut angle = f64::from(dy.atan2(dx));
+    let start = radial_angle(-0.5, count);
+    let end = radial_angle(count - 0.5, count);
+    while angle < start {
+        angle += std::f64::consts::TAU;
+    }
+    while angle >= end {
+        angle -= std::f64::consts::TAU;
+    }
+    (0..count as usize).find(|&index| {
+        let index = index as f64;
+        angle >= radial_angle(index - 0.5, count) && angle < radial_angle(index + 0.5, count)
+    })
+}
+
+/// What picking a radial sector (main hand against that belt slot) may do:
+/// the same rule as the slot-0 swap, for the picked slot — an allowed held
+/// stack exchanges; a held stack the belt refuses swaps nothing.
+pub fn pick_decision(held: Option<&BeltStack>, stored: Option<&BeltStack>) -> SwapDecision {
+    swap_decision(held, stored)
 }
 
 pub fn find_insertion(slots: &[Option<BeltStack>], size: u8, stack: &BeltStack) -> Insertion {
@@ -509,8 +572,97 @@ mod tests {
         assert_eq!(tooltip_args(3), (1, 3));
         assert_eq!(tooltip_args(9), (7, 9), "seven pouches take a belt to nine");
         assert_eq!(tooltip_args(0), (0, 2), "every size read clamps first");
-        assert_eq!(tooltip_args(40), (7, 9), "clamped to nine, so seven upgrades");
+        assert_eq!(
+            tooltip_args(40),
+            (7, 9),
+            "clamped to nine, so seven upgrades"
+        );
         assert_eq!(TOOLTIP_KEY, "text.toolbelt.tooltip");
+    }
+
+    #[test]
+    fn a_radial_sector_centre_hits_its_own_slot() {
+        // Upstream's wheel (`GenericRadialMenu`): `radiusIn` 30, `radiusOut` 60,
+        // items at the mid-radius 45, sector `i` of `n` centred on
+        // `((i/n)+0.25)*2PI+PI`. Every centre must name its own slot, for the
+        // two-slot belt and the nine-slot belt alike.
+        let centre = [200.0, 150.0];
+        for count in [1usize, 2, 9] {
+            for index in 0..count {
+                let at = sector_center(index, count, centre);
+                let dx = at[0] - centre[0];
+                let dy = at[1] - centre[1];
+                let distance = (dx * dx + dy * dy).sqrt();
+                assert!(
+                    (distance - RADIAL_ITEM_RADIUS).abs() < 0.01,
+                    "slot {index} of {count} sits on the item ring: {distance}"
+                );
+                assert_eq!(
+                    sector_at(at, centre, count),
+                    Some(index),
+                    "the centre of sector {index} of {count} picks that slot"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_radial_pointer_at_the_centre_or_outside_the_ring_picks_nothing() {
+        let centre = [200.0, 150.0];
+        assert_eq!(sector_at(centre, centre, 2), None, "the hub is no slot");
+        assert_eq!(
+            sector_at([centre[0] + 10.0, centre[1]], centre, 2),
+            None,
+            "inside radiusIn picks nothing"
+        );
+        assert_eq!(
+            sector_at([centre[0] + 100.0, centre[1]], centre, 2),
+            None,
+            "beyond radiusOut picks nothing (upstream's click-outside cancel)"
+        );
+        assert_eq!(sector_at(centre, centre, 0), None, "no slots, no sector");
+    }
+
+    #[test]
+    fn a_radial_pick_exchanges_any_belt_slot_under_the_swap_rule() {
+        let held = stack("minecraft:iron_pickaxe", 1, 1);
+        let stored = stack("minecraft:iron_axe", 1, 1);
+        assert_eq!(
+            pick_decision(Some(&held), Some(&stored)),
+            SwapDecision::Exchange,
+            "picking belt slot 1 trades the held stack with that slot"
+        );
+        assert_eq!(
+            pick_decision(Some(&held), None),
+            SwapDecision::Exchange,
+            "picking an empty slot puts the held stack there"
+        );
+        assert_eq!(
+            pick_decision(None, Some(&stored)),
+            SwapDecision::Exchange,
+            "an empty hand takes the picked slot's stack out"
+        );
+        let stone = stack("minecraft:stone", 64, 64);
+        assert_eq!(
+            pick_decision(Some(&stone), Some(&stored)),
+            SwapDecision::HeldRefused,
+            "a plain stackable in hand swaps nothing from any sector"
+        );
+        assert_eq!(
+            pick_decision(None, None),
+            SwapDecision::Nothing,
+            "an empty hand over an empty sector has nothing to trade"
+        );
+    }
+
+    #[test]
+    fn the_radial_pick_sends_its_own_chat_line() {
+        assert_eq!(pick_command(0), "/toolbelt pick 0");
+        assert_eq!(pick_command(1), "/toolbelt pick 1");
+        assert_eq!(pick_command(8), "/toolbelt pick 8");
+        assert_eq!(RADIAL_RADIUS_IN, 30.0);
+        assert_eq!(RADIAL_RADIUS_OUT, 60.0);
+        assert_eq!(RADIAL_ITEM_RADIUS, 45.0);
     }
 
     #[test]

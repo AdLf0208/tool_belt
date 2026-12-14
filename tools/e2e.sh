@@ -31,15 +31,19 @@
 #     bind) trades the held stack with belt slot 0 in both directions, exact
 #      readout and parsed held stack each way; a plain stackable in hand
 #      swaps nothing;
-#  14. the belt's tooltip line: hovering the anvil-upgraded size-9 belt in the
+#  14. the radial wheel (`ctl key r down` opens the mod screen): picking
+#     belt slot 1 from the screen with a pickaxe held makes the held stack
+#     the axe and puts the pickaxe in slot 1 with slot 0's pickaxe kept,
+#     exact parsed held stack and readout; a plain stackable picked from
+#     the screen swaps nothing; Escape closes the screen swapping nothing.
+#     SELFTEST=1 inverts the pick (after every prior leg).
+#  15. the belt's tooltip line: hovering the anvil-upgraded size-9 belt in the
 #      inventory draws `Upgrades: 7 (9 slots)` (read from the screenshot after
 #      the run), a plain tool's hover draws no belt line, and the belt's
-#      tooltip box is strictly larger than a plain diamond's. SELFTEST=1
-#      inverts this pixel differential (after every prior leg).
+#      tooltip box is strictly larger than a plain diamond's.
 #
-# SELFTEST=1 inverts the tooltip pixel differential in leg 14 (after every
-# prior leg has run green in the same run): it proves the assertions are not
-# vacuous.
+# SELFTEST=1 inverts the radial pick in leg 14 (after every prior leg has run
+# green in the same run): it proves the assertions are not vacuous.
 set -euo pipefail
 trap 'echo "FAILED at line $LINENO: $BASH_COMMAND" >&2' ERR
 
@@ -139,12 +143,12 @@ echo "readout: $line"
 echo "$line" | grep -q "size=2" || fail "a new belt is not size 2: $line"
 [ "$(belt_slots)" = 0 ] || fail "a new belt is not empty: $line"
 
-say "/toolbelt help lists its six usages"
+say "/toolbelt help lists its seven usages"
 ctl chat "/toolbelt help" >/dev/null
 ctl wait 4
 help_lines=$(ctl messages 8 | jq -r '.chat[]' | grep -c '^/toolbelt ' || true)
 echo "help lists: $help_lines usages"
-[ "$help_lines" = 6 ] || fail "/toolbelt help did not list six usages (got $help_lines)"
+[ "$help_lines" = 7 ] || fail "/toolbelt help did not list seven usages (got $help_lines)"
 
 say "put and take a tool"
 ctl chat "/toolbelt put minecraft:iron_pickaxe 1" >/dev/null
@@ -448,8 +452,156 @@ echo "readout after the plain-stack swap gesture: $line"
 [ "$line" = "$before" ] || fail "the plain stone changed the belt: '$before' -> '$line'"
 [ "$(count_item minecraft:stone)" = 64 ] || fail "the plain stone left the inventory on the swap gesture"
 
-# SELFTEST=1 inverts in the tooltip leg below (after the recipe and anvil
-# legs), so a selftest run proves every prior leg green first.
+say "radial wheel: key r down opens the screen, a sector pick trades with that belt slot"
+# Setup exact: the belt holds [0:iron_pickaxe, 1:iron_axe] and a second
+# pickaxe is held. Picking sector 1 from the wheel must make the held stack
+# the axe and put the held pickaxe in belt slot 1, with belt slot 0's pickaxe
+# untouched — a pick that wrongly took slot 0 would leave the held pickaxe
+# held (pickaxe for pickaxe) and fail below.
+ctl command "clear @s" >/dev/null
+ctl command "item replace entity @s hotbar.0 with $BELT 1" >/dev/null
+ctl give minecraft:iron_pickaxe 1 >/dev/null
+ctl give minecraft:iron_axe 1 >/dev/null
+ctl wait 4
+select_belt
+ctl chat "/toolbelt put minecraft:iron_pickaxe 1" >/dev/null
+ctl wait 4
+ctl chat "/toolbelt put minecraft:iron_axe 1" >/dev/null
+ctl wait 4
+before=$(info)
+echo "readout before the radial pick: $before"
+[ "$before" = "toolbelt:belt size=2 slots=2/2 contents=[0:minecraft:iron_pickaxe(1),1:minecraft:iron_axe(1)]" ] \
+    || fail "the belt before the radial pick is not exactly pickaxe slot 0, axe slot 1: $before"
+ctl give minecraft:iron_pickaxe 1 >/dev/null
+ctl wait 4
+ctl select minecraft:iron_pickaxe >/dev/null
+ctl wait 3
+held_now=$(ctl inventory | jq -r '.held.item // empty')
+echo "held before the radial pick: $held_now"
+[ "$held_now" = "minecraft:iron_pickaxe" ] || fail "the second pickaxe is not held before the radial pick: $held_now"
+ctl key r down >/dev/null || fail "ctl key r down was refused"
+ctl wait 20 >/dev/null
+screen_now=$(ctl state | jq -r '.screen // ""')
+echo "screen with the radial open: $screen_now"
+[ "$screen_now" = "mod" ] || fail "the radial wheel did not open as a mod screen (screen=$screen_now)"
+# The sector-1 anchor point comes from the parsed ui bounds (the parsed
+# screen can still be widget-less under load; retry the parse).
+radial_anchor_1() { # -> "X Y" GUI px of the slot-1 anchor, or empty
+    jq -r '[.widgets[]? | select(.label == "1") | (.bounds | if type == "array" then "\((.[0] + .[2] / 2) | floor) \(((.[1] + .[3] / 2) | floor))" else "\((.x + .w / 2) | floor) \(((.y + .h / 2) | floor))" end)][0] // empty' <<<"$1"
+}
+PT1=""
+for attempt in 1 2 3 4 5 6; do
+    ui_r=$(ctl ui)
+    PT1=$(radial_anchor_1 "$ui_r")
+    if [ -n "$PT1" ]; then
+        break
+    fi
+    echo "  radial ui parse attempt $attempt has no slot-1 anchor yet; waiting"
+    ctl wait 10 >/dev/null
+done
+echo "  radial widgets (parsed): $(jq -c '[.widgets[]? | {id, label, bounds}]' <<<"$ui_r")"
+echo "  radial slot-1 anchor centre (parsed ui bounds): $PT1"
+[ -n "$PT1" ] || fail "no parsed radial anchor for belt slot 1: $ui_r"
+RADIAL_DIR=${TOOLBELT_RADIAL_PNG_DIR:-/tmp/opencode/toolbelt-radialmenu}
+mkdir -p "$RADIAL_DIR"
+ctl screenshot "$RADIAL_DIR/radial-open.png" >/dev/null 2>&1 || fail "the radial open screenshot did not run"
+echo "  radial screenshot: $RADIAL_DIR/radial-open.png (expect a wheel: slot 0 pickaxe icon, slot 1 axe icon, Tool Belt hub, matching the parsed readout above)"
+ctl click-at $PT1 >/dev/null || fail "the radial sector-1 click failed"
+ctl wait 8 >/dev/null
+ctl key r up >/dev/null 2>&1 || true
+ctl wait 6 >/dev/null
+held_after_pick=$(ctl inventory | jq -r '.held.item // empty')
+echo "held after the radial pick: $held_after_pick"
+[ "$held_after_pick" = "minecraft:iron_axe" ] || fail "picking belt slot 1 from the wheel did not make the held stack the axe: $held_after_pick"
+screen_now=$(ctl state | jq -r '.screen // ""')
+echo "screen after the radial pick: $screen_now"
+[ "$screen_now" != "mod" ] || fail "the radial wheel stayed open after the pick"
+select_belt
+line=$(info)
+echo "readout after the radial pick: $line"
+[ "$line" = "toolbelt:belt size=2 slots=2/2 contents=[0:minecraft:iron_pickaxe(1),1:minecraft:iron_pickaxe(1)]" ] \
+    || fail "the radial pick did not put the held pickaxe in belt slot 1 with belt slot 0's pickaxe restored/kept: $line"
+[ "$(count_item minecraft:iron_pickaxe)" = 0 ] || fail "a loose pickaxe is still counted after the radial pick"
+
+say "radial wheel control: a plain stackable picked from the screen swaps nothing"
+select_belt
+before=$(info)
+echo "readout before the plain-stack radial pick: $before"
+ctl give minecraft:stone 64 >/dev/null
+ctl wait 4
+ctl select minecraft:stone >/dev/null
+ctl wait 3
+held_now=$(ctl inventory | jq -r '.held.item // empty')
+echo "held before the plain-stack radial pick: $held_now"
+[ "$held_now" = "minecraft:stone" ] || fail "the stone is not held before the plain-stack radial pick: $held_now"
+ctl key r down >/dev/null || fail "ctl key r down (plain control) was refused"
+ctl wait 20 >/dev/null
+screen_now=$(ctl state | jq -r '.screen // ""')
+echo "screen with the radial open (plain control): $screen_now"
+[ "$screen_now" = "mod" ] || fail "the radial wheel did not open for the plain-stack control (screen=$screen_now)"
+PT1=""
+for attempt in 1 2 3 4 5 6; do
+    ui_r=$(ctl ui)
+    PT1=$(radial_anchor_1 "$ui_r")
+    if [ -n "$PT1" ]; then
+        break
+    fi
+    echo "  radial ui parse attempt $attempt (plain control) has no slot-1 anchor yet; waiting"
+    ctl wait 10 >/dev/null
+done
+[ -n "$PT1" ] || fail "no parsed radial anchor for belt slot 1 (plain control): $ui_r"
+ctl click-at $PT1 >/dev/null || fail "the plain-control radial sector click failed"
+ctl wait 8 >/dev/null
+ctl key r up >/dev/null 2>&1 || true
+ctl wait 6 >/dev/null
+held_now=$(ctl inventory | jq -r '.held.item // empty')
+echo "held after the plain-stack radial pick: $held_now"
+[ "$held_now" = "minecraft:stone" ] || fail "the plain stone swapped out of the hand from the wheel: $held_now"
+select_belt
+line=$(info)
+echo "readout after the plain-stack radial pick: $line"
+[ "$line" = "$before" ] || fail "the plain stone changed the belt from the wheel: '$before' -> '$line'"
+[ "$(count_item minecraft:stone)" = 64 ] || fail "the plain stone left the inventory on the radial pick"
+
+say "radial wheel cancel: Escape closes the screen and swaps nothing"
+ctl select minecraft:iron_axe >/dev/null
+ctl wait 3
+held_now=$(ctl inventory | jq -r '.held.item // empty')
+echo "held before the radial cancel: $held_now"
+[ "$held_now" = "minecraft:iron_axe" ] || fail "the axe is not held before the radial cancel: $held_now"
+select_belt
+before=$(info)
+echo "readout before the radial cancel: $before"
+ctl select minecraft:iron_axe >/dev/null
+ctl wait 3
+ctl key r down >/dev/null || fail "ctl key r down (cancel) was refused"
+ctl wait 20 >/dev/null
+screen_now=$(ctl state | jq -r '.screen // ""')
+echo "screen with the radial open (cancel): $screen_now"
+[ "$screen_now" = "mod" ] || fail "the radial wheel did not open for the cancel control (screen=$screen_now)"
+ctl key esc tap >/dev/null || fail "ctl key esc tap was refused"
+ctl wait 6 >/dev/null
+screen_now=$(ctl state | jq -r '.screen // ""')
+echo "screen after Escape: $screen_now"
+[ "$screen_now" = "playing" ] || fail "Escape did not close the radial wheel (screen=$screen_now)"
+ctl key r up >/dev/null 2>&1 || true
+ctl wait 4 >/dev/null
+held_now=$(ctl inventory | jq -r '.held.item // empty')
+echo "held after the radial cancel: $held_now"
+[ "$held_now" = "minecraft:iron_axe" ] || fail "Escape-cancel changed the held stack: $held_now"
+select_belt
+line=$(info)
+echo "readout after the radial cancel: $line"
+[ "$line" = "$before" ] || fail "Escape-cancel changed the belt: '$before' -> '$line'"
+
+# SELFTEST=1 inverts the radial pick here (after every prior leg and every
+# radial sub-leg has run green in the same run), so a selftest run proves the
+# pick assertions are not vacuous.
+if [ "$SELFTEST" = 1 ]; then
+    say "SELFTEST: the radial pick must have left the pickaxe held (it did not)"
+    [ "$held_after_pick" = "minecraft:iron_pickaxe" ] \
+        || fail "SELFTEST: picking belt slot 1 from the wheel left the axe held ($held_after_pick), the flipped expectation fails as it must in the radial pick"
+fi
 
 say "the carried recipes craft in a real crafting table"
 ctl command "clear @s" >/dev/null
@@ -576,11 +728,8 @@ BOX_BELT=$(tooltip_box_px "$SHOT_DIR/tooltip-belt.png")
 BOX_PICKAXE=$(tooltip_box_px "$SHOT_DIR/tooltip-pickaxe.png")
 BOX_DIAMOND=$(tooltip_box_px "$SHOT_DIR/tooltip-diamond.png")
 echo "  tooltip-box dark pixels: belt(size9)=$BOX_BELT pickaxe(plain tool)=$BOX_PICKAXE diamond(plain)=$BOX_DIAMOND"
-if [ "$SELFTEST" = 1 ]; then
-    say "SELFTEST: the plain diamond box must be at least the belt box (it is not)"
-    [ "$BOX_DIAMOND" -ge "$BOX_BELT" ] \
-        || fail "SELFTEST: the plain diamond tooltip box ($BOX_DIAMOND px) is not at least the belt's ($BOX_BELT px), the flipped expectation fails as it must in the tooltip pixel differential"
-fi
+# SELFTEST=1 inverts in the radial leg above (after every prior leg), so a
+# selftest run proves every prior leg green first.
 [ "$BOX_BELT" -gt "$BOX_DIAMOND" ] \
     || fail "the belt tooltip box ($BOX_BELT dark px) is not larger than the plain diamond's ($BOX_DIAMOND dark px) — the Upgrades line was not drawn"
 echo "tooltip PASS: the size-9 belt hover draws a strictly larger tooltip box than the plain diamond's name-only box (parsed geometry, screenshots taken); exact wording is read from the PNGs after the run and must be verbatim 'Upgrades: 7 (9 slots)' with no such line over the plain pickaxe"
@@ -606,4 +755,4 @@ if [ -n "$CONTROL_GAME" ]; then
     echo "  without the package: /toolbelt answered nothing"
 fi
 
-echo "PASS: the belt stores tools, refuses stackables, overflow and container-bearing shulker boxes and bundles, shows them in its menu, gives one back on a click, takes an off-hand tool on a right-click by both click paths (right_click_block insert without opening the chest, use_item in the air), opens and refreshes its menu from a block click, sneak-extracts exactly through both paths, trades the held stack with belt slot 0 on the swap key in both directions while a plain stack swaps nothing, keeps a tool in the belt when the inventory cannot take it, its belt and pouch recipes craft in a table, a pouch takes it from two to nine anvil slots at the jar's level costs, and its tooltip draws the Upgrades line over the size-9 belt (strictly larger box than a plain diamond's, verbatim wording read from the screenshots)"
+echo "PASS: the belt stores tools, refuses stackables, overflow and container-bearing shulker boxes and bundles, shows them in its menu, gives one back on a click, takes an off-hand tool on a right-click by both click paths (right_click_block insert without opening the chest, use_item in the air), opens and refreshes its menu from a block click, sneak-extracts exactly through both paths, trades the held stack with belt slot 0 on the swap key in both directions while a plain stack swaps nothing, opens its radial wheel on the swap key and picks belt slot 1 from the screen (held becomes the axe, the pickaxe lands in slot 1 with slot 0 kept) while a plain stack picked from the screen swaps nothing and Escape cancels, keeps a tool in the belt when the inventory cannot take it, its belt and pouch recipes craft in a table, a pouch takes it from two to nine anvil slots at the jar's level costs, and its tooltip draws the Upgrades line over the size-9 belt (strictly larger box than a plain diamond's, verbatim wording read from the screenshots)"

@@ -916,6 +916,147 @@ hover screenshots over the size-9 belt, a plain pickaxe and a plain
 diamond in the same run, with the pixel differential inverted under
 SELFTEST. No other behaviour changes."
 
+## Full radial menu screen (0.2.6)
+
+Skills: superpowers/using-superpowers,writing-plans,test-driven-development,systematic-debugging,verification-before-completion; BeautifulRust/rust-best-practices
+
+Adoption note (provider-outage respawn): the predecessor's gate, runtime
+geometry/pick rules, first glue and e2e leg were on disk with manifests bumped
+to 0.2.6 and a built candidate package; this slice re-verified each from the
+logs/tree, adopted what held, and redid the steps that did not (below).
+
+### Gate first (logged, adopted)
+
+Full census: `../_shared/evidence/toolbelt-radialmenu/gate-grep.txt` (slot
+status first: 5/5 running other ports, **no toolbelt orphan lease**, none
+duplicated). Upstream semantics cited from gigaherz/ToolBelt (R opens the
+wheel on the down edge gated on an allowed hand + a found belt; radii 30/60,
+items at 45; sector `i` centred on `((i/n)+0.25)*2PI+PI`; mouse-release pick
+or R-release under `releaseToSwap`; click-outside and Escape cancel). Pin
+surface at `11cd443` PRESENT on every part: `ScreensClientHost::{mod_screen_open,mod_screen,mod_screen_close}`,
+`hook:screen_render_post` + `DrawContext::{fill,text,text_width,size,item_stack}`,
+`hook:screen_mouse_button_pressed_pre`, `hook:screen_closing`,
+`hook:client_tick_post`, and the 0.2.4 `input_key`+`mod_key`+`send_chat` route
+generalised to a level-0 `/toolbelt pick <slot>`. Precedents in tree:
+controlling, smithingtemplateviewer, keybindbundles. Verdict: **gate green**,
+no `blocked(symbol)` part; wearing/Curios is not this slice.
+
+### What shipped
+
+- Pure rules in `src/runtime.rs`: `sector_center`/`sector_at` at upstream's
+  radii and angles (hub and outside the ring pick nothing), `pick_decision`
+  (any-slot form of the swap rule), `pick_command`.
+- Glue in `src/lib.rs`: R press opens the mod's own screen (`open_radial`,
+  client belt read through `PlayerRef::inventory`); `screen_render_post`
+  draws the dimmed wheel — one tile per belt slot at the sector centres with
+  the stored stack's icon and slot number, the `Tool Belt` hub, and anchor
+  buttons whose per-frame rects `ctl ui` reads back; a mouse press on a
+  sector queues that slot's pick, anywhere else queues the click-outside
+  close (`screen_mouse_button_pressed_pre`, drained in `client_tick_post`);
+  `screen_closing` forgets the wheel. Server: `/toolbelt pick <slot>` (level
+  0) over the same `swap_with_slot`.
+- Deviations from upstream (recorded in the gate): R release with no sector
+  picked retains the 0.2.4 slot-0 tap instead of upstream's default
+  release=cancel (`releaseToSwap=false` is its off-by-default option); all
+  belt slots are shown (upstream's `displayEmptySlots=true` shape) instead of
+  occupied-only; the Insert (-1) sector and the `cycle.*` keys are not ported;
+  sectors are filled tiles (upstream's own no-circles fallback shape) rather
+  than wedges; the pick is taken on mouse press, upstream picks on release.
+
+### Defects found on adoption and fixed (each proved in game)
+
+1. **Stale-binary probe.** The predecessor's first probe (`probe1.log`) used a
+   launcher game built before its `inventory()` client-read fix, so the wheel
+   never opened (`screen":"playing"`, read-opened PNG shows no wheel). The
+   0.2.6 e2e run failed its earlier slot-0 swap leg for the same reason. After
+   a fresh launcher build the wheel opens (`screen":"mod"`, probe3).
+2. **Key release never reached `input_key` while the screen was open**
+   (probe2: `r up` left `screen":"mod"` and the held pickaxe unswapped). While
+   a screen is open the release arrives as the screen's own key event, so
+   `screen_key_released_pre` now queues the retained slot-0 tap, and
+   `client_tick_post` also polls the bound key (`is_key_down`): a wheel left
+   idle with the key up queues the tap. Queue precedence, unit-tested:
+   sector pick > click-outside close > tap, taken once. Probe3 after the fix:
+   release closes to `playing`, held becomes the axe, slot 0 reads back the
+   pickaxe.
+3. **1px icons.** `DrawContext::item_stack` takes its size in GUI pixels; the
+   first build passed `1.0`, drawing a speck (visible in the probe2 PNG). The
+   icon is now 16px (`RADIAL_ICON_EDGE`); the e2e radial PNG shows the pickaxe
+   and axe icons on their tiles.
+
+### TDD — red, then green
+
+Predecessor red (forwarded): 18 compile errors, TEST_EXIT:101
+(`unit-red.log`). Adoption red for the tap queue (forwarded): `E0599`/`E0433`
+on `take_radial_action`/`queue_radial_tap`/`RadialAction`, TEST_EXIT:101
+(`unit-red3.log`). Green: **30 passed** (22 runtime + 8 glue), including
+`a_key_release_queues_the_slot0_tap_once`; clippy collapsible-if in the new
+poll fixed, then CLIPPY_EXIT:0.
+
+### In game (offscreen, launcher-built delivered bytes)
+
+All prior legs green in the same run as the new radial leg
+(`e2e-launcher-0.2.6.log`, PASS + EXIT:0):
+
+- **Pick from the screen**: belt `[0:iron_pickaxe, 1:iron_axe]`, a second
+  pickaxe held; `ctl key r down` parses `screen":"mod"`; clicking the parsed
+  slot-1 anchor (`ctl ui` bounds) makes the held stack parse
+  `minecraft:iron_axe` with exact readout
+  `toolbelt:belt size=2 slots=2/2 contents=[0:minecraft:iron_pickaxe(1),1:minecraft:iron_pickaxe(1)]`
+  (slot 0's pickaxe kept, the held pickaxe landed in slot 1), screen closed.
+- **Plain-stackable differential**: stone held, sector 1 picked from the
+  screen swaps nothing (readout byte-identical, stone count 64).
+- **Cancel**: Escape closes the parsed screen to `playing`, swaps nothing.
+- **SELFTEST=1** inverts the pick after every prior leg:
+  `FAIL: SELFTEST: picking belt slot 1 from the wheel left the axe held` +
+  EXIT:1 (`e2e-selftest-0.2.6.log`).
+- **Swap both directions** (leg 13, `ctl key r tap`): exact readouts both
+  ways, plain stone swaps nothing — green again after the release-routing fix.
+- **Vision (read-opened PNGs)**: `radial-open.png` shows the dimmed wheel,
+  `Tool Belt` hub, pickaxe icon on tile 0 and axe icon on tile 1, matching the
+  parsed `[0:iron_pickaxe,1:iron_axe]` readout in the same frame. The three
+  tooltip frames agree with their parsed legs as at 0.2.5 (`Upgrades: 7 (9
+  slots)` verbatim over the size-9 belt, no belt line over the plain pickaxe,
+  name-only over the diamond). No stop-and-report case arose.
+- Prior recut legs (menu, both click paths, sneak extracts, recipes, anvil,
+  tooltip pixel differential) all green in the same run.
+
+### 0.2.6 ladder (evidence in `toolbelt-radialmenu/`)
+
+Forwarded first (`BUILD_LOCAL` unset) per step; scoped-local only where that
+exact step's forwarded attempt is logged failing:
+
+| Step | Route | Result |
+|---|---|---|
+| unit (red) | forwarded | TEST_EXIT:101 (predecessor `unit-red.log`; adoption `unit-red3.log`) |
+| unit / clippy | forwarded | 30 passed TEST_EXIT:0 / CLIPPY_EXIT:0 (`sdk-test5.log`, `sdk-clippy3.log`) |
+| fmt | forwarded check + local apply | `cargo fmt -p toolbelt` clean, FMT_EXIT:0 (`sdk-fmt3.log`); `--all` also reformats the SDK's own build.rs path deps, so the gate is the package-scoped check |
+| build x2 | forwarded | BUILD_EXIT:0 both, byte-identical sha256 (`sdk-build4.log`, `sdk-build5.log`) |
+| check | forwarded | CHECK_EXIT:0, 0.2.6 native-1/11cd443/e59da90 (`sdk-check2.log`) |
+| fits | forwarded failed FITS_EXIT:2 (`no SDK release for a build starting 11cd443`) → **scoped-local fits only** (signature-mismatch precedent) | `11cd443  made for`, FITS_EXIT:0 (`sdk-fits-local2.log`) |
+| verify-sdk-package | local script | 1/1 verified (`verify-sdk-package2.log`) |
+| launcher build | forwarded failed exit 10 (remote lacks ALSA/udev dev files, `launcher-build-forwarded2.log`) → **scoped-local build only** | LAUNCHER_EXIT:0 (`launcher-build-local3.log`) |
+| e2e forwarded | forwarded | E2E_EXIT:1, no exported game/CTL on the remote (`e2e-forwarded-attempt.txt`) → **scoped-local e2e only** (offscreen precedent) |
+| e2e default | scoped-local | PASS + `EXIT:0` (`e2e-launcher-0.2.6.log`) |
+| e2e SELFTEST | scoped-local | FAIL + `EXIT:1` (`e2e-selftest-0.2.6.log`) |
+
+The package: **59,871 B**, SHA-256
+`33082c2e829324fd2d25d8467f9bf20c9fa684ccee75be3fa79df07f23046018`, **35
+entries**, no packed `Cargo.lock`, `uses.json` 465 entries with
+`made_for 11cd4438f756aa5ed1fb90802dfde0cf7a9e38be` (new stamped handles:
+`hook:screen_key_released_pre` + fields, `method:Hooks::screen_key_released_pre`,
+`method:prelude::ScreensClientHost::{mod_screen_open,mod_screen,mod_screen_close,is_key_down}`).
+Supersedes 0.2.5 (52,440 B,
+SHA-256 `d2672b3926e3181910c90563f27c5dd626aa86dadb90c616e31af0637e1d368c`).
+Runtime SHA-256 `2f165989658f5769d91ffef45cd383ae0f648773e3004ae2191233c75fc8a75e`.
+Held, not published by this slice: the orchestrator appends the Update record
+via the publisher. The predecessor's failed first e2e (stale launcher binary)
+is kept as `superseded-e2e-launcher-0.2.6-stalebinary.log`.
+
+Changelog 0.2.6 for the publisher (verbatim):
+
+"The full radial menu screen, gated first on the pin's client screen surface: pressing the swap key (R by default) now opens the wheel over the world, one sector per belt slot at upstream's angles and radii with the stored stacks' icons, and clicking a sector trades the held stack with that belt slot (new level-0 /toolbelt pick). Letting the key go with no sector picked keeps the slot-0 tap, a click outside the ring cancels, and Escape cancels. Proven in game offscreen: picking belt slot 1 with a pickaxe held makes the held stack the axe with the exact /toolbelt info readout, a plain stackable picked from the screen swaps nothing, Escape swaps nothing, the pick inverted under SELFTEST, and every prior leg (swap both directions, recipes, anvil upgrades, tooltip) green in the same run. The Insert sector and cycle keys are not ported yet."
+
 ## Coverage — every family in the jar
 
 | Family (jar) | State | Where |
@@ -925,13 +1066,13 @@ SELFTEST. No other behaviour changes."
 | capacity/merge/extract + full-inventory safety | tested | capacity leg, "extraction that does not fit" leg |
 | belt menu (list + click-to-take + refresh while open) | tested | menu leg; block-click open and in-menu put refresh at 0.2.3 |
 | off-hand right-click insert (`use_item`), block-click insert (`right_click_block`), sneak extract (both paths), click-to-open | tested | air leg and 0.2.3 click-path legs in `e2e-launcher-11cd443.log`, exact readouts; empty-hand chest differential |
-| `/toolbelt put take info menu swap help` | tested | help (6 usages), put/take/info/menu legs; swap legs via the keybind |
+| `/toolbelt put take info menu swap pick help` | tested | help (7 usages), put/take/info/menu legs; swap legs via the keybind; pick from the radial screen |
 | belt recipe (shaped) | tested | `craft_check.py` |
 | `toolbelt:pouch` item + recipe | tested | `craft_check.py` |
 | anvil upgrade (2→9, XP table, one pouch, contents kept) | tested | `anvil_check.py` (leather and nine-slot controls) |
 | sewing-kit upgrade recipes | not ported | needs `sewingkit`, not in the registry |
-| `key.toolbelt.open` swap key (slot-0 trade, both directions) | tested | 0.2.4 swap leg in `e2e-launcher-0.2.4.log` (exact readouts, plain-stack differential, SELFTEST inverts); runtime `swap_decision`/`swap_presses` unit tests |
-| full radial menu screen + `key.toolbelt.slot`/`cycle.*` | not ported | needs a client screen to pick among belt/hotbar slots; the slot-0 gesture above is the minimum that the stamped action helper proves |
+| `key.toolbelt.open` swap key (slot-0 trade, both directions) | tested | 0.2.4 swap leg; re-proven at 0.2.6 in `e2e-launcher-0.2.6.log` both directions with exact readouts and the plain-stack differential (key release now routes through `screen_key_released_pre` + the tick poll while the wheel is open); runtime `swap_decision`/`swap_presses` unit tests |
+| full radial menu screen (pick any belt slot from the R-key wheel) | tested | 0.2.6 leg in `e2e-launcher-0.2.6.log`: `ctl key r down` opens the mod screen, clicking the parsed slot-1 anchor trades the held pickaxe for slot 1's axe with the exact readout (slot 0 kept), plain-stackable pick swaps nothing, Escape cancels, SELFTEST inverts; read-opened `radial-open.png` shows pickaxe/axe icons on tiles 0/1 over the `Tool Belt` hub agreeing with the parsed readout. Upstream's Insert (-1) sector, occupied-only display and `cycle.*` keys remain not ported (documented deviations) |
 | wearing the belt (Curios / own belt slot, `onWornTick`) | not ported | needs an accessory-slot API and the renderer |
 | `IItemInBelt` per-item tick | not ported | no item in this mod implements it; `ItemPart::inventory_tick` is the future shape |
 | dyed belt (dye component model override) | not ported | model/texture carried only for the belt's own model override |
@@ -1057,25 +1198,25 @@ instead of inserting one."*
 
 ## Files
 
-- `horizon-mod.toml` — the only manifest: `id = "toolbelt"`, `version = "0.2.5"`,
+- `horizon-mod.toml` — the only manifest: `id = "toolbelt"`, `version = "0.2.6"`,
   `api = "0.2"`, `side = "both"`, `[native]` pinned to `11cd443` / `e59da90`.
 - `Cargo.toml` — one crate; the only dependency is `horizon-mod-api` from
   `.horizon/sdk/`.
-- `src/lib.rs` — the one `#[mod_api::horizon_mod] impl Hooks` (11 methods,
-  `anvil_update` and the 0.2.4 `input_key` among them) and the belt's
-  `ItemPart` (`use_item` plus the 0.2.5 `tooltip`), with 6 glue tests.
-- `src/runtime.rs` — the pure engine with its 18 tests (the retired 10 plus the
-  container-bearing rule, the three upgrade rules, the three swap-key rules
-  and the tooltip-args rule).
+- `src/lib.rs` — the one `#[mod_api::horizon_mod] impl Hooks` (15 methods,
+  `anvil_update`, the swap-key routes and the 0.2.6 radial screen hooks among
+  them) and the belt's `ItemPart` (`use_item` plus the 0.2.5 `tooltip`), with
+  8 glue tests.
+- `src/runtime.rs` — the pure engine with its 22 tests (the retired 10 plus the
+  container-bearing rule, the three upgrade rules, the swap-key rules, the
+  tooltip-args rule and the 0.2.6 radial geometry/pick rules).
 - `assets/toolbelt/**` (23 files), `data/toolbelt/**` (4 files) — the carried content
   (the pouch's model, definition, texture, recipe and lang are part of it).
 - `LICENSE`, `LICENSE-NOTICE.md`, `README.md` — inside the package.
 - `tools/e2e.sh`, `tools/craft_check.py`, `tools/anvil_check.py` — the in-game
   scenario and its two recipe/menu drivers (they need a launcher-built game).
-- `toolbelt.hmod` — the delivered package, **52,440 B**, SHA-256
-  `d2672b3926e3181910c90563f27c5dd626aa86dadb90c616e31af0637e1d368c`, 35 entries
-  (0.2.5 at `11cd443`; supersedes the 0.2.4 line above in the radialtooltip
-  section).
+- `toolbelt.hmod` — the delivered package, **59,871 B**, SHA-256
+  `33082c2e829324fd2d25d8467f9bf20c9fa684ccee75be3fa79df07f23046018`, 35 entries
+  (0.2.6 at `11cd443`; supersedes the 0.2.5 line in the tooltiprow section).
 - `FINDINGS.md`, `VALIDATION.md`, this file.
 - Evidence: `../_shared/evidence/toolbelt/` (`sdk-*.log`, `sdk-uses.json`,
   `sdk-sha256.txt`, `upgrade-test-red.log`, `sdk-fresh-clone.md` for determinism and
@@ -1110,16 +1251,15 @@ Skills: superpowers/using-superpowers, brainstorming, writing-plans, test-driven
 
 ## Next slice
 
-The full radial menu screen (the coverage row "full radial menu screen +
-`key.toolbelt.slot`/`cycle.*` | not ported"): picking any belt slot or hotbar
-slot from the R-key radial, of which 0.2.4 shipped only the slot-0 swap
-minimum. It fits the tier (content + machines, client screen half only) and
-needs a proven client-screen surface to choose among slots — gate that first
-(registered screen/overlay hooks and a client-to-server slot-pick action at
-`11cd443`, with citations; absent surface is `blocked(symbol)`, not a fake
-screen). The in-game assertion that would prove it: open the radial over the
-belt holding a pickaxe in slot 0 and an axe in slot 1, pick slot 1 by the
-screen's own input, and assert the parsed held stack becomes the axe with the
-exact `/toolbelt info` readout showing the pickaxe back in belt slot 0 — plus
-a plain-stackable held differential that swaps nothing, inverted under
-`SELFTEST`. After that, wearing/Curios.
+Wearing the belt (the coverage row "wearing the belt (Curios / own belt slot,
+`onWornTick`) | not ported"): gate first on an accessory-slot surface at the
+pin — a Curios-API equivalent or an own belt slot with a per-tick worn hook
+and a player-layer renderer, with citations; absent surface is
+`blocked(symbol)`, not a fake slot. It fits the tier (content + machines, plus
+the client renderer half). The in-game assertion that would prove it: equip
+the belt in the worn slot, put a tool in its slot 0, and assert the parsed
+worn-belt readout plus the radial wheel finding the worn belt (pick slot 0
+from the R-key wheel with an empty hand and assert the parsed held stack) —
+plus a not-worn differential where the same wheel finds nothing, inverted
+under `SELFTEST`. Sewing-kit upgrades remain blocked on the `sewingkit` mod
+not being in the registry.

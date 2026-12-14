@@ -15,21 +15,23 @@ use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use mod_api::client::widgets::{Button, WidgetId, Widgets};
 use mod_api::{
-    self, AnvilUpdateEvent, ClientHost, Command, CommandArgumentValue, CommandInvocation,
-    CommandSource, Component, ComponentTypesEvent, ENTITY_ITEMS, Flow, Hand, Hooks, HostSide,
-    HostTransaction, InputKeyEvent, InteractionResult, ItemPart, ItemPlace, ItemResource,
-    ItemStack, KeyAction, KeyRegistration, MenuClickedEvent, MenuClosedEvent, MenuReplace,
-    PlayerRef, RegisterCommandsEvent, Registrar, RegistrationContext, RightClickBlockEvent,
-    RunModCommandEvent, ServerHost, ServerTickEvent, ServerTickPhase, Tag, Text, TooltipEvent,
-    UseItemEvent,
+    self, AnvilUpdateEvent, ClientHost, ClientTickPostEvent, Command, CommandArgumentValue,
+    CommandInvocation, CommandSource, Component, ComponentTypesEvent, ENTITY_ITEMS, Flow, Hand,
+    Hooks, HostSide, HostTransaction, InputKeyEvent, InteractionResult, ItemPart, ItemPlace,
+    ItemResource, ItemStack, KeyAction, KeyRegistration, MenuClickedEvent, MenuClosedEvent,
+    MenuReplace, PlayerRef, RegisterCommandsEvent, Registrar, RegistrationContext,
+    RightClickBlockEvent, RunModCommandEvent, ScreenClosingEvent, ScreenKeyReleasedPreEvent,
+    ScreenMouseButtonPressedPreEvent, ScreenRenderPostEvent, ServerHost, ServerTickEvent,
+    ServerTickPhase, Tag, Text, TooltipEvent, UseItemEvent,
 };
 
 use crate::runtime::{
-    BELT_ITEM, BUNDLE_ITEM, BeltStack, DEFAULT_SIZE, Insertion, POUCH_ITEM, Policy,
-    SWAP_COMMAND, SWAP_KEY_DEFAULT, SWAP_KEY_ID, SwapDecision, TOOLTIP_KEY, allows, clamp_size,
-    find_insertion, is_upgrade_material, slot_count, swap_decision, swap_presses, tooltip_args,
-    upgrade_cost, upgraded_size,
+    BELT_ITEM, BUNDLE_ITEM, BeltStack, DEFAULT_SIZE, Insertion, POUCH_ITEM, Policy, SWAP_COMMAND,
+    SWAP_KEY_DEFAULT, SWAP_KEY_ID, SwapDecision, TOOLTIP_KEY, allows, clamp_size, find_insertion,
+    is_upgrade_material, pick_command, pick_decision, sector_at, sector_center, slot_count,
+    tooltip_args, upgrade_cost, upgraded_size,
 };
 
 /// The two custom component ids, registered before content loads.
@@ -61,14 +63,30 @@ const OFF_HAND_ITEM: usize = 40;
 const ROOT: &str = "toolbelt";
 const TAKE_DEFAULT: u32 = 64;
 
-const HELP: [&str; 6] = [
+const HELP: [&str; 7] = [
     "/toolbelt put <item> <count>   insert from your inventory",
     "/toolbelt take <slot> <count>  move a belt slot to your inventory",
     "/toolbelt info                 size and contents of the held belt",
     "/toolbelt menu                 open the held belt's menu",
     "/toolbelt swap                 swap the held stack with belt slot 0",
+    "/toolbelt pick <slot>          swap the held stack with a belt slot (radial)",
     "/toolbelt help                 this text",
 ];
+
+/// The radial wheel's colours: a dimmed world behind the wheel, the sector
+/// tiles at rest and under the pointer (upstream's `backgroundColor` /
+/// `backgroundColorHover`), and the hub label.
+const RADIAL_DIM: u32 = 0x8000_0000;
+const RADIAL_TILE: u32 = 0xFF2A_2A2A;
+const RADIAL_TILE_HOVER: u32 = 0xFF55_5555;
+const RADIAL_LABEL: u32 = 0xFFFF_FFFF;
+/// One sector tile's edge in GUI pixels, and the widget button that anchors
+/// it (its rect is what `ctl ui` reads back for the click-at point).
+const RADIAL_TILE_EDGE: f32 = 36.0;
+const RADIAL_ANCHOR_EDGE: f32 = 28.0;
+/// A stored stack's icon on its tile, in GUI pixels (`DrawContext::item_stack`
+/// takes the drawn size in pixels, so this is the vanilla 16px icon).
+const RADIAL_ICON_EDGE: f32 = 16.0;
 
 /// `toolbelt:belt_size`, an int: the number of slots the belt has. A missing
 /// component reads as two, and every read clamps to 2..=9.
@@ -127,15 +145,44 @@ struct OpenBelt {
     size: u8,
 }
 
+/// The open radial wheel: one anchor button per belt slot (its rect, set each
+/// frame at the sector's centre, is the point the control socket clicks), the
+/// last drawn surface size (the hub for hit-testing), and the slot count the
+/// buttons were built for.
+struct RadialScreen {
+    widgets: Widgets,
+    buttons: Vec<WidgetId>,
+    size: [f32; 2],
+    slots: usize,
+}
+
 /// What a session remembers: the menu a right click queued for the next server
-/// tick, the belt menus now open, and the click guard that makes one physical
-/// right click count once (its block path and its air path both fire).
+/// tick, the belt menus now open, the click guard that makes one physical
+/// right click count once (its block path and its air path both fire), and the
+/// radial wheel while it is open with the pick or close a mouse press asked
+/// for (drained on the next client tick, where the screen can be closed and
+/// the pick sent).
 #[derive(Default)]
 struct State {
     pending: BTreeMap<u128, usize>,
     menus: BTreeMap<u128, OpenBelt>,
     /// Ticks left before another right click is handled for a player.
     guard: BTreeMap<u128, u8>,
+    radial: Option<RadialScreen>,
+    radial_pick: Option<usize>,
+    radial_close: bool,
+    radial_tap: bool,
+}
+
+/// What the client tick does with a wheel action its hooks queued: trade the
+/// held stack with one belt slot (a sector press), trade it with slot 0 (the
+/// open key let go with no sector picked — the retained 0.2.4 tap), or close
+/// the wheel swapping nothing (a press outside the ring).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RadialAction {
+    Pick(usize),
+    TapSwap,
+    Close,
 }
 
 impl State {
@@ -186,6 +233,47 @@ impl State {
         if self.open_of(uuid).is_some_and(|open| open.window == window) {
             self.menus.remove(&uuid);
         }
+    }
+
+    /// Queues the slot-0 tap: the open key was let go while the wheel is open
+    /// and no sector was picked. A sector pick or a click-outside close queued
+    /// in the same tick outranks it (see `take_radial_action`).
+    fn queue_radial_tap(&mut self) {
+        self.radial_tap = true;
+    }
+
+    /// Whether the wheel is open and no action is queued yet.
+    fn radial_open_idle(&self) -> bool {
+        self.radial.is_some()
+            && self.radial_pick.is_none()
+            && !self.radial_close
+            && !self.radial_tap
+    }
+
+    /// Takes the queued radial action out, leaving none behind: the client
+    /// tick sends it once, as the player's own chat. A sector pick outranks a
+    /// click-outside close, which outranks the slot-0 tap — whichever the
+    /// player's last deliberate gesture was, the tap is only the fallback for
+    /// a key let go with nothing else queued.
+    fn take_radial_action(&mut self) -> Option<RadialAction> {
+        let pick = self.radial_pick.take();
+        let close = std::mem::take(&mut self.radial_close);
+        let tap = std::mem::take(&mut self.radial_tap);
+        match (pick, close, tap) {
+            (Some(slot), _, _) => Some(RadialAction::Pick(slot)),
+            (None, true, _) => Some(RadialAction::Close),
+            (None, false, true) => Some(RadialAction::TapSwap),
+            (None, false, false) => None,
+        }
+    }
+
+    /// Forgets the radial wheel and anything it queued (the screen closed, by
+    /// Escape, by a pick, or by being replaced).
+    fn forget_radial(&mut self) {
+        self.radial = None;
+        self.radial_pick = None;
+        self.radial_close = false;
+        self.radial_tap = false;
     }
 
     /// The open menus, as the tick's work list.
@@ -240,23 +328,224 @@ impl Hooks for Mod {
         );
     }
 
-    /// A press of the registered swap keybind, read back from the player's
-    /// saved binding (or the declared default), sends `/toolbelt swap` as
-    /// this player's own chat while playing, so the server runs the slot-0
-    /// swap acting-player-scoped. The key itself never mutates game state.
+    /// The registered swap/open keybind (`key.toolbelt.open`, default R), read
+    /// back from the player's saved binding. A press while playing opens the
+    /// radial wheel over the world (upstream's open gesture); letting the key
+    /// go with no sector picked keeps the 0.2.4 minimum — the slot-0 swap as
+    /// this player's own chat. The key itself never mutates game state; the
+    /// server does, through `run_mod_command`.
     fn input_key(&self, host: &mut dyn ClientHost, event: &mut InputKeyEvent<'_>) {
         if !host.playing() {
             return;
         }
         let bound = host.mod_key(ROOT, SWAP_KEY_ID).map(|(key, _mods)| key);
-        if swap_presses(
-            bound.as_deref(),
-            event.key,
-            event.layout_key,
-            event.action == KeyAction::Press,
-        ) {
-            let _ = host.send_chat(SWAP_COMMAND);
+        let is_bound = bound.as_deref().is_some_and(|bound| {
+            bound == event.key || event.layout_key.is_some_and(|layout| bound == layout)
+        });
+        if !is_bound {
+            return;
         }
+        match event.action {
+            KeyAction::Press => {
+                if host.mod_screen() != Some(ROOT) {
+                    self.open_radial(host);
+                }
+            }
+            KeyAction::Release => {
+                if host.mod_screen() == Some(ROOT) {
+                    let _ = host.send_chat(SWAP_COMMAND);
+                    host.mod_screen_close(ROOT);
+                    locked(&self.state).forget_radial();
+                }
+            }
+            KeyAction::Repeat => {}
+        }
+    }
+
+    /// Once every client tick: a radial mouse press queued a pick (or a
+    /// click-outside close), or the open key was let go — send the pick (or
+    /// the retained slot-0 tap) as this player's own chat and close the
+    /// wheel. The mouse and screen-key hooks only have a read-only host, so
+    /// the send and the close wait for this writable tick. The bound key is
+    /// also polled here: while the wheel is open its key releases arrive as
+    /// screen key events, and the poll catches a release either route missed
+    /// (the queue is a flag, so a release seen twice still taps once).
+    fn client_tick_post(&self, host: &mut dyn ClientHost, _: &mut ClientTickPostEvent) {
+        {
+            let bound = host.mod_key(ROOT, SWAP_KEY_ID).map(|(key, _mods)| key);
+            if let Some(bound) = bound.as_deref()
+                && !host.is_key_down(bound)
+            {
+                let mut state = locked(&self.state);
+                if state.radial_open_idle() {
+                    state.queue_radial_tap();
+                }
+            }
+        }
+        let Some(action) = locked(&self.state).take_radial_action() else {
+            return;
+        };
+        match action {
+            RadialAction::Pick(slot) => {
+                let _ = host.send_chat(&pick_command(slot));
+            }
+            RadialAction::TapSwap => {
+                let _ = host.send_chat(SWAP_COMMAND);
+            }
+            RadialAction::Close => {}
+        }
+        host.mod_screen_close(ROOT);
+    }
+
+    /// The open key let go while the wheel is open: queue the retained
+    /// slot-0 tap for the client tick (this hook's host is read-only, so it
+    /// cannot send the chat or close the screen itself). `input_key` does
+    /// not reach a key release while a screen is open — the release arrives
+    /// here instead, as the screen's own key event.
+    fn screen_key_released_pre(
+        &self,
+        host: &dyn ClientHost,
+        event: &mut ScreenKeyReleasedPreEvent<'_>,
+    ) -> Flow {
+        if host.mod_screen() == Some(ROOT) {
+            let bound = host.mod_key(ROOT, SWAP_KEY_ID).map(|(key, _mods)| key);
+            if bound.as_deref() == Some(event.key) {
+                locked(&self.state).queue_radial_tap();
+            }
+        }
+        Flow::Continue
+    }
+
+    /// Our screen is closing (Escape, or another screen replacing it): forget
+    /// the wheel and anything it queued.
+    fn screen_closing(&self, host: &dyn ClientHost, _: &mut ScreenClosingEvent<'_>) {
+        if host.mod_screen() == Some(ROOT) {
+            locked(&self.state).forget_radial();
+        }
+    }
+
+    /// A mouse press over the open wheel: on a sector it queues that slot's
+    /// pick; anywhere else (the hub, outside the ring) it queues the
+    /// click-outside close with no pick — upstream's cancel. Either way the
+    /// press goes no further.
+    fn screen_mouse_button_pressed_pre(
+        &self,
+        host: &dyn ClientHost,
+        event: &mut ScreenMouseButtonPressedPreEvent<'_>,
+    ) -> Flow {
+        if event.button != 0 || host.mod_screen() != Some(ROOT) {
+            return Flow::Continue;
+        }
+        let mut state = locked(&self.state);
+        let Some(radial) = state.radial.as_ref() else {
+            return Flow::Continue;
+        };
+        if radial.size == [0.0, 0.0] {
+            return Flow::Continue;
+        }
+        let centre = [radial.size[0] / 2.0, radial.size[1] / 2.0];
+        match sector_at(event.screen.mouse, centre, radial.slots) {
+            Some(slot) => state.radial_pick = Some(slot),
+            None => state.radial_close = true,
+        }
+        Flow::Cancel
+    }
+
+    /// The wheel draws itself (the game draws nothing for a mod's own
+    /// screen): a dimmed background, one tile per belt slot on the ring at
+    /// upstream's sector angles, the stored stacks' icons on the tiles, their
+    /// slot numbers under them, and the hub label. The anchor buttons are
+    /// drawn first and covered by the tiles; their rects are set here, at
+    /// the sector centres, so the control socket reads the same points back.
+    fn screen_render_post(&self, host: &dyn ClientHost, event: &mut ScreenRenderPostEvent<'_>) {
+        if host.mod_screen() != Some(ROOT) {
+            return;
+        }
+        // The belt's stacks as this client sees them, read before any lock is
+        // held; the belt may sit in any main-inventory slot.
+        let stacks = read_local_belt_slots(host);
+        let count = stacks.len();
+        let draw = &mut *event.draw;
+        let size = draw.size();
+        let centre = [size[0] / 2.0, size[1] / 2.0];
+        let hovered = sector_at(event.screen.mouse, centre, count);
+        let mut state = locked(&self.state);
+        let Some(radial) = state.radial.as_mut() else {
+            return;
+        };
+        radial.size = size;
+        if radial.buttons.len() != count {
+            radial.widgets = Widgets::new();
+            radial.buttons = (0..count)
+                .map(|index| {
+                    radial.widgets.add_button(Button::new(
+                        [0.0, 0.0, RADIAL_ANCHOR_EDGE, RADIAL_ANCHOR_EDGE],
+                        Text::literal(index.to_string()),
+                    ))
+                })
+                .collect();
+            radial.slots = count;
+        }
+        draw.fill([0.0, 0.0, size[0], size[1]], RADIAL_DIM);
+        for (index, button) in radial.buttons.iter().enumerate() {
+            let at = sector_center(index, count, centre);
+            if let Some(button) = radial.widgets.button_mut(*button) {
+                button.rect = [
+                    at[0] - RADIAL_ANCHOR_EDGE / 2.0,
+                    at[1] - RADIAL_ANCHOR_EDGE / 2.0,
+                    RADIAL_ANCHOR_EDGE,
+                    RADIAL_ANCHOR_EDGE,
+                ];
+            }
+        }
+        if radial.widgets.draw(draw, host, event.screen.mouse).is_err() {
+            return;
+        }
+        for (index, stack) in stacks.iter().enumerate() {
+            let at = sector_center(index, count, centre);
+            let colour = if hovered == Some(index) {
+                RADIAL_TILE_HOVER
+            } else {
+                RADIAL_TILE
+            };
+            draw.fill(
+                [
+                    at[0] - RADIAL_TILE_EDGE / 2.0,
+                    at[1] - RADIAL_TILE_EDGE / 2.0,
+                    RADIAL_TILE_EDGE,
+                    RADIAL_TILE_EDGE,
+                ],
+                colour,
+            );
+            if let Some(stack) = stack {
+                draw.item_stack(
+                    stack,
+                    [
+                        at[0] - RADIAL_ICON_EDGE / 2.0,
+                        at[1] - RADIAL_ICON_EDGE / 2.0,
+                    ],
+                    RADIAL_ICON_EDGE,
+                );
+            }
+            let label = index.to_string();
+            let label_width = draw.text_width(&label);
+            draw.text(
+                &label,
+                [
+                    at[0] - label_width / 2.0,
+                    at[1] + RADIAL_TILE_EDGE / 2.0 + 2.0,
+                ],
+                RADIAL_LABEL,
+                true,
+            );
+        }
+        let title_width = draw.text_width(TITLE);
+        draw.text(
+            TITLE,
+            [centre[0] - title_width / 2.0, centre[1] - 4.0],
+            RADIAL_LABEL,
+            true,
+        );
     }
 
     /// A belt in an anvil's left slot with a pouch in the right one becomes a
@@ -402,10 +691,14 @@ impl Hooks for Mod {
         ] {
             event.commands.push(Command::op(&usage, 2));
         }
-        // The swap key's target: every player may trade their held stack with
-        // belt slot 0, so this one usage sits at permission level 0 - the
-        // key path sends it as the player's own chat.
+        // The swap key's targets: every player may trade their held stack with
+        // belt slot 0 (the R tap) or with a picked belt slot (the radial), so
+        // these usages sit at permission level 0 - the key paths send them as
+        // the player's own chat.
         event.commands.push(Command::op(&format!("{ROOT} swap"), 0));
+        event
+            .commands
+            .push(Command::op(&format!("{ROOT} pick <slot:integer>"), 0));
     }
 
     /// Runs a `/toolbelt` usage for the player who typed it. The dispatcher has
@@ -439,13 +732,72 @@ impl Hooks for Mod {
             }
             Action::Put { item, count } => vec![put(host, player, &item, count)],
             Action::Take { slot, count } => vec![take(host, player, slot, count)],
-            Action::Swap => vec![swap_with_held(host, player)],
+            Action::Swap => vec![swap_with_slot(host, player, 0)],
+            Action::Pick { slot } => vec![swap_with_slot(host, player, slot)],
         };
         for line in lines {
             let _ = player.tell(host, Text::literal(line));
         }
         Flow::Cancel
     }
+}
+
+impl Mod {
+    /// Opens the radial wheel over the world, if this client carries a belt
+    /// in its main inventory and no other screen is in the way. The belt read
+    /// and the open happen before the state lock is taken; the lock then only
+    /// stores the wheel.
+    fn open_radial(&self, host: &mut dyn ClientHost) {
+        let Some(belt) = local_belt(host) else {
+            return;
+        };
+        let count = slot_count(belt_size(&belt));
+        if !host.mod_screen_open(ROOT) {
+            return;
+        }
+        let mut widgets = Widgets::new();
+        let buttons = (0..count)
+            .map(|index| {
+                widgets.add_button(Button::new(
+                    [0.0, 0.0, RADIAL_ANCHOR_EDGE, RADIAL_ANCHOR_EDGE],
+                    Text::literal(index.to_string()),
+                ))
+            })
+            .collect();
+        let mut state = locked(&self.state);
+        state.radial = Some(RadialScreen {
+            widgets,
+            buttons,
+            size: [0.0, 0.0],
+            slots: count,
+        });
+        state.radial_pick = None;
+        state.radial_close = false;
+        state.radial_tap = false;
+    }
+}
+
+/// The belt in the local player's main inventory, as this client sees it (its
+/// components are networked, so the stored stacks read the same here). The
+/// read is `PlayerRef::inventory` (both sides, local player on a client):
+/// `inventory_slots` is server-side only and answers `None` here — the first
+/// probe run proved it (the wheel never opened).
+fn local_belt(host: &dyn ClientHost) -> Option<ItemStack> {
+    let player = host.local_player()?;
+    player
+        .inventory(host)?
+        .into_iter()
+        .find(|stack| is_belt(host, stack))
+}
+
+/// The local belt's stored stacks by slot, for drawing the wheel; empty when
+/// this client carries no belt.
+fn read_local_belt_slots(host: &dyn ClientHost) -> Vec<Option<ItemStack>> {
+    let Some(belt) = local_belt(host) else {
+        return Vec::new();
+    };
+    let size = belt_size(&belt);
+    read_slots(host, &belt, size)
 }
 
 /// The belt's own item part: what a right click with the belt does.
@@ -1042,6 +1394,7 @@ enum Action {
     Put { item: String, count: u32 },
     Take { slot: usize, count: u32 },
     Swap,
+    Pick { slot: usize },
 }
 
 /// The item argument of a `/toolbelt` usage, from the dispatcher's parsed value.
@@ -1070,6 +1423,13 @@ fn action_of(invocation: &CommandInvocation, host: &dyn mod_api::Host) -> Option
         Some("info") => Some(Action::Info),
         Some("menu") => Some(Action::Menu),
         Some("swap") => Some(Action::Swap),
+        Some("pick") => {
+            let slot = match invocation.argument("slot")? {
+                CommandArgumentValue::Integer(slot) => usize::try_from(*slot).ok()?,
+                _ => return None,
+            };
+            Some(Action::Pick { slot })
+        }
         Some("help") | None => Some(Action::Help),
         Some("put") => {
             let item = item_argument!(invocation.argument("item")?)?
@@ -1227,12 +1587,13 @@ fn take(host: &mut dyn ServerHost, player: PlayerRef, slot: usize, count: u32) -
     format!("Took {placed} {item} from slot {slot}.")
 }
 
-/// `/toolbelt swap` (the swap keybind's target): the main-hand stack and belt
-/// slot 0 trade places. The belt is found in the main inventory - a belt in
-/// the main hand is the selected slot itself, so it cannot be the swap's
+/// `/toolbelt swap slot` (the swap keybind's target) and `/toolbelt pick
+/// <slot>` (the radial's): the main-hand stack and belt `slot` trade places
+/// under the pure pick rule. The belt is found in the main inventory - a belt
+/// in the main hand is the selected slot itself, so it cannot be the swap's
 /// other side. The belt write lands first; a refused hand write restores the
 /// belt, so the two stacks are never duplicated or lost.
-fn swap_with_held(host: &mut dyn ServerHost, player: PlayerRef) -> String {
+fn swap_with_slot(host: &mut dyn ServerHost, player: PlayerRef, slot: usize) -> String {
     let held_slot = held_slot(host, player);
     let Some((belt_index, belt)) = player
         .inventory_slots(&*host)
@@ -1250,10 +1611,13 @@ fn swap_with_held(host: &mut dyn ServerHost, player: PlayerRef) -> String {
     let held = hand_item(host, player, Hand::Main).filter(|stack| stack.count() > 0);
     let size = belt_size(&belt);
     let mut slots = read_slots(&*host, &belt, size);
-    let stored = slots.first().cloned().flatten();
+    if slot >= slots.len() {
+        return format!("Belt slot {slot} does not exist.");
+    }
+    let stored = slots.get(slot).cloned().flatten();
     let held_desc = held.as_ref().map(|stack| describe(host, stack));
     let stored_desc = stored.as_ref().map(|stack| describe(host, stack));
-    match swap_decision(held_desc.as_ref(), stored_desc.as_ref()) {
+    match pick_decision(held_desc.as_ref(), stored_desc.as_ref()) {
         SwapDecision::HeldRefused => {
             let item = held
                 .as_ref()
@@ -1265,15 +1629,15 @@ fn swap_with_held(host: &mut dyn ServerHost, player: PlayerRef) -> String {
             }
         }
         SwapDecision::Nothing => {
-            "Belt slot 0 is empty and your hand is empty; nothing to swap.".to_owned()
+            format!("Belt slot {slot} is empty and your hand is empty; nothing to swap.")
         }
         SwapDecision::Exchange => {
             let place = ItemPlace::PlayerSlot {
                 player: player.uuid(),
                 slot: belt_place,
             };
-            if let Some(first) = slots.first_mut() {
-                *first = held.clone();
+            if let Some(target) = slots.get_mut(slot) {
+                *target = held.clone();
             }
             let Some(built) = with_contents(&*host, &belt, size, &slots) else {
                 return "The belt could not be saved; nothing was moved.".to_owned();
@@ -1288,13 +1652,15 @@ fn swap_with_held(host: &mut dyn ServerHost, player: PlayerRef) -> String {
             }
             match (&held, &stored) {
                 (Some(held), Some(stored)) => format!(
-                    "Swapped {} with {} in belt slot 0.",
+                    "Swapped {} with {} in belt slot {slot}.",
                     held.item().id(&*host),
                     stored.item().id(&*host)
                 ),
-                (Some(held), None) => format!("Put {} into belt slot 0.", held.item().id(&*host)),
+                (Some(held), None) => {
+                    format!("Put {} into belt slot {slot}.", held.item().id(&*host))
+                }
                 (None, Some(stored)) => {
-                    format!("Took {} from belt slot 0.", stored.item().id(&*host))
+                    format!("Took {} from belt slot {slot}.", stored.item().id(&*host))
                 }
                 (None, None) => "Nothing to swap.".to_owned(),
             }
@@ -1397,5 +1763,74 @@ mod tests {
         );
         state.forget_open(7, 12);
         assert!(state.open_of(7).is_none());
+    }
+
+    #[test]
+    fn a_radial_pick_or_close_is_taken_once_by_the_client_tick() {
+        let mut state = State::default();
+        assert_eq!(
+            state.take_radial_action(),
+            None,
+            "nothing queued, nothing sent"
+        );
+        state.radial_pick = Some(1);
+        assert_eq!(
+            state.take_radial_action(),
+            Some(RadialAction::Pick(1)),
+            "a sector press queues that slot's pick"
+        );
+        assert_eq!(
+            state.take_radial_action(),
+            None,
+            "and it is only sent once (the tick that closes the wheel)"
+        );
+        state.radial_close = true;
+        assert_eq!(
+            state.take_radial_action(),
+            Some(RadialAction::Close),
+            "a press outside the ring queues a close with no pick"
+        );
+        state.radial_pick = Some(1);
+        state.forget_radial();
+        assert_eq!(
+            state.take_radial_action(),
+            None,
+            "a wheel closed by Escape forgets its queued pick"
+        );
+    }
+
+    #[test]
+    fn a_key_release_queues_the_slot0_tap_once() {
+        let mut state = State::default();
+        assert_eq!(
+            state.take_radial_action(),
+            None,
+            "nothing queued, nothing sent"
+        );
+        state.queue_radial_tap();
+        assert_eq!(
+            state.take_radial_action(),
+            Some(RadialAction::TapSwap),
+            "letting the open key go with no sector picked keeps the slot-0 tap"
+        );
+        assert_eq!(
+            state.take_radial_action(),
+            None,
+            "and the tap is only sent once (the tick that closes the wheel)"
+        );
+        state.queue_radial_tap();
+        state.radial_pick = Some(1);
+        assert_eq!(
+            state.take_radial_action(),
+            Some(RadialAction::Pick(1)),
+            "a sector pick queued in the same tick wins over the tap"
+        );
+        state.queue_radial_tap();
+        state.forget_radial();
+        assert_eq!(
+            state.take_radial_action(),
+            None,
+            "a wheel closed by Escape forgets its queued tap"
+        );
     }
 }
