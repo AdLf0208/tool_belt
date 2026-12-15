@@ -91,7 +91,7 @@ def main():
         # at different steps). The station assertion is unchanged: no step
         # proceeds until an anvil station is actually open.
         last = None
-        for attempt in range(3):
+        for attempt in range(4):
             run("close")
             wait(3)
             run("setblock", x, y, z, "minecraft:air")
@@ -109,8 +109,23 @@ def main():
             wait(2)
             # Face the block: `interact` raycasts, and the view direction is
             # whatever earlier legs left behind (mouse-driven legs turn it).
-            run("look-at-block", x, y, z)
-            wait(4)
+            # Aim until the crosshair actually rests on the anvil: turns are
+            # eased over wall-clock seconds and can still be in flight (or
+            # fighting an earlier leg's turn) long after a few ticks under
+            # load; an aim computed mid-fall also overshoots onto the floor.
+            settled = False
+            for _aim in range(8):
+                run("look-at-block", x, y, z, "west")
+                wait(10)
+                aimed = run("looking-at")
+                target = aimed.get("block") or {}
+                if target.get("pos") == [int(x), int(y), int(z)]:
+                    settled = True
+                    break
+            if not settled:
+                last = (f"looking-at {aimed}", menu())
+                print(f"fresh anvil attempt {attempt + 1} aim not settled: {last}")
+                continue
             opened = run("interact", x, y, z)
             wait(4)
             if opened.get("screen") in ("container", "station") and menu().get("station") == "Anvil":
@@ -122,9 +137,9 @@ def main():
     def offer(left, right):
         """Shift-click `left` and `right` into the anvil, then the result."""
         run("click-slot", str(find(left)), "shift")
-        wait(3)
+        wait(6)
         run("click-slot", str(find(right)), "shift")
-        wait(3)
+        wait(6)
         info = menu().get("info") or {}
         return info.get("result"), info.get("anvil_cost")
 

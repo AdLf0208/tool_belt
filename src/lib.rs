@@ -34,12 +34,13 @@ use mod_api::{
 use crate::runtime::{
     BELT_ITEM, BUNDLE_ITEM, BeltStack, CYCLE_LEFT_KEY_DEFAULT, CYCLE_LEFT_KEY_ID,
     CYCLE_NEXT_COMMAND, CYCLE_PREV_COMMAND, CYCLE_RIGHT_KEY_DEFAULT, CYCLE_RIGHT_KEY_ID,
-    CycleDirection, DEFAULT_SIZE, DYED_COLOR_COMPONENT, HAS_CUSTOM_COLOR_PROPERTY, INSERT_COMMAND,
-    Insertion, POUCH_ITEM, Policy, SWAP_COMMAND, SWAP_KEY_DEFAULT, SWAP_KEY_ID, ServerConfig,
-    SwapDecision, TOOLTIP_KEY, VisibleSector, allows, clamp_size, cycle_target, dyed_look,
-    find_insertion, format_client_config, format_config, insert_target, is_upgrade_material,
-    parse_config, parse_display_empty_slots, pick_command, pick_decision_with, sector_at,
-    sector_center, slot_count, tooltip_args, upgrade_cost, upgraded_size, visible_sectors,
+    ClientDisplay, CycleDirection, DEFAULT_SIZE, DYED_COLOR_COMPONENT, HAS_CUSTOM_COLOR_PROPERTY,
+    INSERT_COMMAND, Insertion, POUCH_ITEM, Policy, ReleaseAction, SWAP_COMMAND, SWAP_KEY_DEFAULT,
+    SWAP_KEY_ID, ServerConfig, SwapDecision, TOOLTIP_KEY, VisibleSector, allows, clamp_size,
+    cycle_target, dyed_look, find_insertion, format_client_display, format_config, insert_target,
+    is_upgrade_material, parse_client_display, parse_config, pick_command, pick_decision_with,
+    release_action, sector_at, sector_center, slot_count, tooltip_args, upgrade_cost,
+    upgraded_size, visible_sectors,
 };
 
 /// The two custom component ids, registered before content loads.
@@ -175,6 +176,9 @@ struct RadialScreen {
     /// The sectors currently drawn, in wheel order (rebuilt when the belt,
     /// the hand or the display setting changes them).
     visible: Vec<VisibleSector>,
+    /// The sector under the pointer as of the last drawn frame (what a
+    /// key release trades when `releaseToSwap` is on).
+    hovered: Option<VisibleSector>,
 }
 
 /// What a session remembers: the menu a right click queued for the next server
@@ -201,9 +205,9 @@ struct State {
     /// The server settings (`toolbelt-server.toml`), defaults until
     /// `config_loading` hands the file's text back.
     config: ServerConfig,
-    /// Upstream's client `displayEmptySlots` (default false): show every
-    /// belt slot even when empty, instead of occupied slots only.
-    display_empty_slots: bool,
+    /// The client display settings (`toolbelt-client.toml`): upstream's
+    /// client keys (defaults false until `config_loading`).
+    client: ClientDisplay,
 }
 
 /// What the client tick does with a wheel action its hooks queued: trade the
@@ -275,6 +279,19 @@ impl State {
     /// in the same tick outranks it (see `take_radial_action`).
     fn queue_radial_tap(&mut self) {
         self.radial_tap = true;
+    }
+
+    /// Queues what letting go of the open key does (`release_action` over
+    /// the client setting): the retained slot-0 tap by default, or the
+    /// hovered sector's trade under `releaseToSwap` (inert close when
+    /// nothing is hovered).
+    fn queue_radial_release(&mut self, hovered: Option<VisibleSector>) {
+        match release_action(self.client.release_to_swap, hovered) {
+            ReleaseAction::TapSwap => self.queue_radial_tap(),
+            ReleaseAction::Pick(slot) => self.radial_pick = Some(slot),
+            ReleaseAction::Insert => self.radial_insert = true,
+            ReleaseAction::Close => self.radial_close = true,
+        }
     }
 
     /// Queues a cycle key's direct exchange (the press-model equivalent of
@@ -416,7 +433,25 @@ impl Hooks for Mod {
             }
             KeyAction::Release => {
                 if host.mod_screen() == Some(ROOT) {
-                    let _ = host.send_chat(SWAP_COMMAND);
+                    let (release_to_swap, hovered) = {
+                        let state = locked(&self.state);
+                        (
+                            state.client.release_to_swap,
+                            state.radial.as_ref().and_then(|radial| radial.hovered),
+                        )
+                    };
+                    match release_action(release_to_swap, hovered) {
+                        ReleaseAction::TapSwap => {
+                            let _ = host.send_chat(SWAP_COMMAND);
+                        }
+                        ReleaseAction::Pick(slot) => {
+                            let _ = host.send_chat(&pick_command(slot));
+                        }
+                        ReleaseAction::Insert => {
+                            let _ = host.send_chat(INSERT_COMMAND);
+                        }
+                        ReleaseAction::Close => {}
+                    }
                     host.mod_screen_close(ROOT);
                     locked(&self.state).forget_radial();
                 }
@@ -441,7 +476,8 @@ impl Hooks for Mod {
             {
                 let mut state = locked(&self.state);
                 if state.radial_open_idle() {
-                    state.queue_radial_tap();
+                    let hovered = state.radial.as_ref().and_then(|radial| radial.hovered);
+                    state.queue_radial_release(hovered);
                 }
             }
         }
@@ -515,7 +551,21 @@ impl Hooks for Mod {
         if host.mod_screen() == Some(ROOT) {
             let bound = host.mod_key(ROOT, SWAP_KEY_ID).map(|(key, _mods)| key);
             if bound.as_deref() == Some(event.key) {
-                locked(&self.state).queue_radial_tap();
+                // Hovered sector at the pointer right now (this event
+                // carries the screen mouse), for `releaseToSwap`.
+                let hovered = {
+                    let state = locked(&self.state);
+                    state.radial.as_ref().and_then(|radial| {
+                        if radial.size == [0.0, 0.0] {
+                            None
+                        } else {
+                            let centre = [radial.size[0] / 2.0, radial.size[1] / 2.0];
+                            sector_at(event.screen.mouse, centre, radial.visible.len())
+                                .and_then(|index| radial.visible.get(index).copied())
+                        }
+                    })
+                };
+                locked(&self.state).queue_radial_release(hovered);
             }
         }
         Flow::Continue
@@ -581,7 +631,7 @@ impl Hooks for Mod {
         let visible = visible_sectors(
             &occupied,
             local_hand_nonempty(host),
-            locked(&self.state).display_empty_slots,
+            locked(&self.state).client.display_empty_slots,
         );
         let sectors = visible.len();
         let draw = &mut *event.draw;
@@ -593,6 +643,7 @@ impl Hooks for Mod {
             return;
         };
         radial.size = size;
+        radial.hovered = hovered.and_then(|index| visible.get(index).copied());
         if radial.visible != visible {
             radial.widgets = Widgets::new();
             radial.buttons = visible
@@ -843,7 +894,11 @@ impl Hooks for Mod {
         .file(CONFIG_FILE);
         event.configs.push(config);
         // The client display setting (upstream's CLIENT `displayEmptySlots`).
-        let client = ModConfig::new(ROOT, ConfigKind::Client, &format_client_config(false))
+        let client = ModConfig::new(
+            ROOT,
+            ConfigKind::Client,
+            &format_client_display(&ClientDisplay::default()),
+        )
             .file(CLIENT_CONFIG_FILE);
         event.configs.push(client);
     }
@@ -940,7 +995,7 @@ impl Mod {
         match file.file.as_str() {
             CONFIG_FILE => locked(&self.state).config = parse_config(&file.text),
             CLIENT_CONFIG_FILE => {
-                locked(&self.state).display_empty_slots = parse_display_empty_slots(&file.text);
+                locked(&self.state).client = parse_client_display(&file.text);
             }
             _ => {}
         }
@@ -966,6 +1021,7 @@ impl Mod {
             buttons: Vec::new(),
             size: [0.0, 0.0],
             visible: Vec::new(),
+            hovered: None,
         });
         state.radial_pick = None;
         state.radial_insert = false;

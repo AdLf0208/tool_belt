@@ -486,17 +486,25 @@ pub fn visible_sectors(
     visible
 }
 
-/// Upstream's client `displayEmptySlots` key (default `false`,
-/// `ConfigData.java:189-192`) from the client settings file's text; a
-/// malformed value keeps the default.
-pub fn parse_display_empty_slots(text: &str) -> bool {
+/// The client display settings (`toolbelt-client.toml`): upstream's client
+/// keys this port carries, both defaulting false.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ClientDisplay {
+    /// `displayEmptySlots` (`ConfigData.java:189-192`).
+    pub display_empty_slots: bool,
+    /// `releaseToSwap` (`ConfigData.java:177-180`): letting go of the open
+    /// key trades the hovered sector instead of closing/tapping.
+    pub release_to_swap: bool,
+}
+
+fn client_bool(text: &str, key: &str) -> bool {
     for raw in text.lines() {
         let line = raw.trim();
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        if let Some((key, value)) = line.split_once('=')
-            && key.trim() == "displayEmptySlots"
+        if let Some((name, value)) = line.split_once('=')
+            && name.trim() == key
         {
             return value.trim() == "true";
         }
@@ -504,15 +512,55 @@ pub fn parse_display_empty_slots(text: &str) -> bool {
     false
 }
 
+/// Parses the client settings file's text; malformed values keep the
+/// upstream defaults (both false).
+pub fn parse_client_display(text: &str) -> ClientDisplay {
+    ClientDisplay {
+        display_empty_slots: client_bool(text, "displayEmptySlots"),
+        release_to_swap: client_bool(text, "releaseToSwap"),
+    }
+}
+
 /// The client settings file the game writes when `toolbelt-client.toml` is
-/// missing: upstream's display key at this port's default.
-pub fn format_client_config(display_empty_slots: bool) -> String {
+/// missing: upstream's display keys at this port's defaults.
+pub fn format_client_display(display: &ClientDisplay) -> String {
     format!(
         "# Tool Belt (Horizon) - client settings.\n\
          # Always display all the slots, even when empty (and allow choosing\n\
          # which empty slot to insert into).\n\
-         displayEmptySlots = {display_empty_slots}\n"
+         displayEmptySlots = {}\n\
+         # Releasing the menu key (R) will activate the swap on the hovered\n\
+         # sector. Requires a click otherwise (default).\n\
+         releaseToSwap = {}\n",
+        display.display_empty_slots, display.release_to_swap
     )
+}
+
+/// What letting go of the open key does (`RadialMenuScreen.java:164-172`):
+/// with `releaseToSwap` on, the hovered sector trades (or the wheel closes
+/// inert when nothing is hovered); off keeps this port's retained slot-0
+/// tap (upstream closes inert — the standing 0.2.4 deviation).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReleaseAction {
+    Pick(usize),
+    Insert,
+    Close,
+    TapSwap,
+}
+
+/// The release decision for one `hovered` sector under the setting.
+pub fn release_action(
+    release_to_swap: bool,
+    hovered: Option<VisibleSector>,
+) -> ReleaseAction {
+    if !release_to_swap {
+        return ReleaseAction::TapSwap;
+    }
+    match hovered {
+        Some(VisibleSector::Slot(slot)) => ReleaseAction::Pick(slot),
+        Some(VisibleSector::Insert) => ReleaseAction::Insert,
+        None => ReleaseAction::Close,
+    }
 }
 
 /// Upstream's cycle keybinds (`key.toolbelt.cycle.left`/`cycle.right`), with
@@ -1200,16 +1248,41 @@ mod tests {
     }
 
     #[test]
-    fn the_client_config_carries_display_empty_slots() {
-        assert!(!parse_display_empty_slots(""));
-        assert!(!parse_display_empty_slots("# comment\ndisplayEmptySlots = false\n"));
-        assert!(parse_display_empty_slots("displayEmptySlots = true\n"));
-        assert!(
-            !parse_display_empty_slots("displayEmptySlots = perhaps\n"),
-            "a malformed value keeps the upstream default false"
+    fn the_client_config_carries_the_display_keys() {
+        let default = parse_client_display("");
+        assert!(!default.display_empty_slots && !default.release_to_swap);
+        let parsed = parse_client_display(
+            "# comment\ndisplayEmptySlots = true\nreleaseToSwap = true\n",
         );
-        assert!(format_client_config(true).contains("displayEmptySlots = true"));
-        assert!(format_client_config(false).contains("displayEmptySlots = false"));
+        assert!(parsed.display_empty_slots && parsed.release_to_swap);
+        let malformed = parse_client_display("displayEmptySlots = perhaps\nreleaseToSwap = 1\n");
+        assert!(
+            !malformed.display_empty_slots && !malformed.release_to_swap,
+            "malformed values keep the upstream defaults (both false)"
+        );
+        let formatted = format_client_display(&parsed);
+        assert!(formatted.contains("displayEmptySlots = true"));
+        assert!(formatted.contains("releaseToSwap = true"));
+        assert_eq!(parse_client_display(&formatted), parsed);
+    }
+
+    #[test]
+    fn letting_go_trades_the_hovered_sector_only_when_release_to_swap_is_on() {
+        use VisibleSector::{Insert, Slot};
+        // Default (false): letting go keeps this port's retained slot-0 tap
+        // whatever is hovered (upstream closes inert; deviation stands).
+        assert_eq!(
+            release_action(false, Some(Slot(2))),
+            ReleaseAction::TapSwap
+        );
+        assert_eq!(release_action(false, None), ReleaseAction::TapSwap);
+        // On: the hovered sector trades; no sector closes inert.
+        assert_eq!(
+            release_action(true, Some(Slot(2))),
+            ReleaseAction::Pick(2)
+        );
+        assert_eq!(release_action(true, Some(Insert)), ReleaseAction::Insert);
+        assert_eq!(release_action(true, None), ReleaseAction::Close);
     }
 
     #[test]
