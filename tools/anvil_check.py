@@ -101,6 +101,11 @@ def main():
                     break
                 run("key", "esc", "tap")
                 wait(10)
+            # The dragon craters the platform floor over a long run; repair
+            # the blocks under the stand spot and the anvil so neither the
+            # player nor the anvil falls through.
+            run("setblock", str(int(x) - 1), str(int(y) - 1), z, "minecraft:stone")
+            run("setblock", x, str(int(y) - 1), z, "minecraft:stone")
             run("setblock", x, y, z, "minecraft:air")
             run("setblock", x, y, z, "minecraft:anvil")
             wait(2)

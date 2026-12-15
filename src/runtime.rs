@@ -518,6 +518,9 @@ pub struct ClientDisplay {
     /// surface, so the key carries upstream's selection OR only (the warp
     /// half is `blocked(mod_screen_pointer_warp)` — see the 0.2.13 notes).
     pub clip_mouse_to_circle: bool,
+    /// `minecraftHasNoCircles` (`ConfigData.java:193-196`, upstream default
+    /// `false`): false draws pie-arc sectors, true draws filled tiles.
+    pub minecraft_has_no_circles: bool,
 }
 
 fn client_bool(text: &str, key: &str) -> bool {
@@ -543,6 +546,7 @@ pub fn parse_client_display(text: &str) -> ClientDisplay {
         release_to_swap: client_bool(text, "releaseToSwap"),
         allow_click_outside_bounds: client_bool(text, "allowClickOutsideBounds"),
         clip_mouse_to_circle: client_bool(text, "clipMouseToCircle"),
+        minecraft_has_no_circles: client_bool(text, "minecraftHasNoCircles"),
     }
 }
 
@@ -560,12 +564,61 @@ pub fn format_client_display(display: &ClientDisplay) -> String {
          # Allow clicking outside the outer circle to activate the items.\n\
          allowClickOutsideBounds = {}\n\
          # Keep the mouse inside the circle while this menu is open.\n\
-         clipMouseToCircle = {}\n",
+         clipMouseToCircle = {}\n\
+         # Draw the wheel as filled squares instead of pie-arc sectors.\n\
+         minecraftHasNoCircles = {}\n",
         display.display_empty_slots,
         display.release_to_swap,
         display.allow_click_outside_bounds,
-        display.clip_mouse_to_circle
+        display.clip_mouse_to_circle,
+        display.minecraft_has_no_circles
     )
+}
+
+/// How far the outer edge of a hovered wedge expands (upstream's
+/// `radiusExpand = 4 * hoverState`, `GenericRadialMenu.java:363-365`).
+pub const RADIAL_HOVER_EXPAND: f32 = 4.0;
+
+/// The annulus-sector quads for sector `index` of `count` around `centre`
+/// (upstream's pie arc, `GenericRadialMenu` extractBackground): from
+/// `RADIAL_RADIUS_IN` to `RADIAL_RADIUS_OUT` (plus `RADIAL_HOVER_EXPAND`
+/// when `hovered`) between the sector's edge angles, tessellated at most
+/// 15 degrees per quad so every corner sits on the true arcs. Each quad's
+/// corners run round its perimeter: inner start, outer start, outer end,
+/// inner end. Empty for a zero sector count.
+pub fn wedge_quads(
+    index: usize,
+    count: usize,
+    centre: [f32; 2],
+    hovered: bool,
+) -> Vec<[[f32; 2]; 4]> {
+    if count == 0 {
+        return Vec::new();
+    }
+    let count_f = count as f64;
+    let start = radial_angle(index as f64 - 0.5, count_f);
+    let end = radial_angle(index as f64 + 0.5, count_f);
+    let span = end - start;
+    let segments = ((span / (std::f64::consts::TAU / 24.0)).ceil() as usize).max(1);
+    let outer = RADIAL_RADIUS_OUT + if hovered { RADIAL_HOVER_EXPAND } else { 0.0 };
+    let point = |angle: f64, radius: f32| {
+        [
+            centre[0] + radius * angle.cos() as f32,
+            centre[1] + radius * angle.sin() as f32,
+        ]
+    };
+    (0..segments)
+        .map(|k| {
+            let a0 = start + span * k as f64 / segments as f64;
+            let a1 = start + span * (k + 1) as f64 / segments as f64;
+            [
+                point(a0, RADIAL_RADIUS_IN),
+                point(a0, outer),
+                point(a1, outer),
+                point(a1, RADIAL_RADIUS_IN),
+            ]
+        })
+        .collect()
 }
 
 /// Upstream's clip warp target (`GenericRadialMenu.java:488-496`): a pointer
@@ -1297,10 +1350,60 @@ mod tests {
     }
 
     #[test]
+    fn wedge_quads_span_the_sector_annulus() {
+        // Upstream pie arc (GenericRadialMenu.java:354-365): radiusIn..
+        // radiusOut(+4 hovered) between the sector's edge angles, centre at
+        // the hub. Slot 2 of 3 sectors around (100,100):
+        let centre = [100.0, 100.0];
+        let quads = wedge_quads(2, 3, centre, false);
+        assert!(!quads.is_empty());
+        let dist = |p: [f32; 2]| ((p[0] - centre[0]).powi(2) + (p[1] - centre[1]).powi(2)).sqrt();
+        for quad in &quads {
+            for point in quad {
+                let d = dist(*point);
+                assert!(
+                    (RADIAL_RADIUS_IN - 0.01..=RADIAL_RADIUS_OUT + 0.01).contains(&d),
+                    "every corner lies on the annulus, got {d} for {point:?}"
+                );
+            }
+        }
+        // First corner sits on the sector's start edge at the inner radius,
+        // last corner on the end edge at the inner radius (angles via the
+        // same radial_angle the sector maths uses).
+        let angle_of = |p: [f32; 2]| f64::from((p[1] - centre[1]).atan2(p[0] - centre[0]));
+        let start = radial_angle(2.0 - 0.5, 3.0);
+        let mut last_angle = angle_of(quads[quads.len() - 1][3]);
+        while last_angle < start {
+            last_angle += std::f64::consts::TAU;
+        }
+        let first_angle = {
+            let mut a = angle_of(quads[0][0]);
+            while a < start {
+                a += std::f64::consts::TAU;
+            }
+            a
+        };
+        assert!((first_angle - start).abs() < 1e-4, "first corner on the start edge: {first_angle} vs {start}");
+        let end = radial_angle(2.0 + 0.5, 3.0);
+        assert!((last_angle - end).abs() < 1e-4, "last corner on the end edge: {last_angle} vs {end}");
+        assert!((dist(quads[0][0]) - RADIAL_RADIUS_IN).abs() < 0.01);
+        // Hovered expands the outer radius by upstream's 4px.
+        let hovered = wedge_quads(2, 3, centre, true);
+        let outer = hovered
+            .iter()
+            .flatten()
+            .map(|p| dist(*p))
+            .fold(0.0f32, f32::max);
+        assert!((outer - (RADIAL_RADIUS_OUT + 4.0)).abs() < 0.01, "hover expands outer radius, got {outer}");
+        assert!(wedge_quads(0, 0, centre, false).is_empty(), "no sectors, no quads");
+    }
+
+    #[test]
     fn the_client_config_carries_the_display_keys() {
         let default = parse_client_display("");
         assert!(!default.display_empty_slots && !default.release_to_swap);
         assert!(!default.allow_click_outside_bounds && !default.clip_mouse_to_circle);
+        assert!(!default.minecraft_has_no_circles, "upstream default is pie arcs (false)");
         let parsed = parse_client_display(
             "# comment\ndisplayEmptySlots = true\nreleaseToSwap = true\nallowClickOutsideBounds = true\nclipMouseToCircle = true\n",
         );
@@ -1320,6 +1423,7 @@ mod tests {
         assert!(formatted.contains("releaseToSwap = true"));
         assert!(formatted.contains("allowClickOutsideBounds = true"));
         assert!(formatted.contains("clipMouseToCircle = true"));
+        assert!(formatted.contains("minecraftHasNoCircles = false"));
         assert_eq!(parse_client_display(&formatted), parsed);
     }
 

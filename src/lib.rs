@@ -40,7 +40,7 @@ use crate::runtime::{
     cycle_target, dyed_look, find_insertion, format_client_display, format_config, insert_target,
     is_upgrade_material, parse_client_display, parse_config, pick_command, pick_decision_with,
     release_action, sector_at_with, sector_center, slot_count, tooltip_args, upgrade_cost,
-    upgraded_size, visible_sectors,
+    upgraded_size, visible_sectors, wedge_quads,
 };
 
 /// The two custom component ids, registered before content loads.
@@ -637,6 +637,7 @@ impl Hooks for Mod {
         // Upstream visibility: occupied slots only (unless the client
         // displayEmptySlots setting shows every slot), plus the insert
         // sector when its conditions hold (RadialMenuScreen.java:229-264).
+        let no_circles = locked(&self.state).client.minecraft_has_no_circles;
         let occupied: Vec<bool> = stacks.iter().map(Option::is_some).collect();
         let visible = visible_sectors(
             &occupied,
@@ -698,15 +699,23 @@ impl Hooks for Mod {
             } else {
                 RADIAL_TILE
             };
-            draw.fill(
-                [
-                    at[0] - RADIAL_TILE_EDGE / 2.0,
-                    at[1] - RADIAL_TILE_EDGE / 2.0,
-                    RADIAL_TILE_EDGE,
-                    RADIAL_TILE_EDGE,
-                ],
-                colour,
-            );
+            if no_circles {
+                draw.fill(
+                    [
+                        at[0] - RADIAL_TILE_EDGE / 2.0,
+                        at[1] - RADIAL_TILE_EDGE / 2.0,
+                        RADIAL_TILE_EDGE,
+                        RADIAL_TILE_EDGE,
+                    ],
+                    colour,
+                );
+            } else {
+                // Upstream's pie-arc sector (the default): annulus wedges
+                // tessellated from quads, expanding when hovered.
+                for quad in wedge_quads(index, sectors, centre, hovered == Some(index)) {
+                    draw.quad(quad, colour);
+                }
+            }
             match sector {
                 VisibleSector::Slot(slot) => {
                     if let Some(Some(stack)) = stacks.get(*slot) {
