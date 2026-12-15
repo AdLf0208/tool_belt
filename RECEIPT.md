@@ -1,11 +1,11 @@
-# Package receipt — toolbelt 0.2.11
+# Package receipt — toolbelt 0.2.12
 
 | field | value |
 |---|---|
-| version | `0.2.11` |
+| version | `0.2.12` |
 | file | `toolbelt.hmod` |
-| bytes | 74,716 |
-| sha256 | `81ab7891fdd49c8005a0537ef259a6aafc3859dc7ac08b1d212464109910bc95` |
+| bytes | 75,382 |
+| sha256 | `d4f5460dc10fd30bb70c5023dde8864e11d90b55abe68600e3b46f073ff05d92` |
 | source | this tag — the tree here is the source that produced the archive |
 | game | 26.3 |
 | horizon | `7ec3f5b46c2cd06bff377e8080bffef3e7edff19` |

@@ -1773,6 +1773,116 @@ belt, radial pick/cycle/insert, occupied display, swap, recipes, anvil,
 tooltip, configs) green in the same run. Wearing the belt remains blocked:
 re-gated at 7ec3f5b, no equip/client-readback surface has landed."
 
+## allowClickOutsideBounds + wearing re-gate (0.2.12)
+
+Skills: superpowers/using-superpowers,writing-plans,test-driven-development,systematic-debugging,verification-before-completion; BeautifulRust/rust-best-practices
+
+### Wearing re-gate FIRST at 7ec3f5b (verdicts stand, same pin)
+
+Fresh id census (`../_shared/evidence/toolbelt-clickoutsidebounds/wearing-regrep.txt`):
+curio 0, accessor 0, `PlaceProvider` storage-only, no registrar, client
+readback main-only, no worn tick/renderer source. Verdicts re-pinned
+unchanged: wearing `blocked(no worn-belt equip/client-readback surface at
+7ec3f5b)`, worn tick/renderer `blocked(no worn-belt source)`,
+radial-from-worn `blocked(no client worn-belt readback)`. No wearing code.
+
+### Gate (one correction to the brief's phrasing)
+
+Upstream (`GenericRadialMenu.java:452`, `ConfigData.java:185-188`): a sector
+is selected iff angle-in-sector **and** `d >= radiusIn` **and**
+(`d < radiusOut` or the key on) — outside-bounds extends selection beyond
+the *outer* radius only; the hub interior never selects. The brief's
+"just inside hub radius" point was therefore implemented as just *outside
+the outer radius* (distance 80 on slot 2's ray, parsed from the anchor
+geometry), with the hub centre as the inert control. Pin surfaces PRESENT:
+press event with pointer, count-parameterised sector geometry, persisted
+client config, proven trade route. `clipMouseToCircle` shares upstream's
+OR but also warps the pointer; not ported, so outside selection here is
+gated on this key alone (recorded). Census:
+`../_shared/evidence/toolbelt-clickoutsidebounds/gate-grep.txt`.
+
+### What shipped
+
+- Pure rule in `src/runtime.rs`: `sector_at_with` (distance rule with the
+  outside extension; `sector_at` delegates with it off) and the
+  `allow_click_outside_bounds` client key in `ClientDisplay`.
+- Glue in `src/lib.rs`: press, hover (render) and release-hover resolution
+  all pass the setting; default false is byte-identical to 0.2.11.
+
+### TDD — red, then green
+
+Tests first (outside/hub distance table + client config round-trip):
+forwarded red **10 compile errors**, TEST_EXIT:101 (`unit-red.log`).
+Green: **43 passed**, TEST_EXIT:0 (`sdk-test-final.log`); clippy/fmt clean.
+
+### In game (offscreen, launcher-built 0.2.12 bytes, same run)
+
+Launcher note: forwarded build exit 7 (remote Nightly not synced — known
+gap); **released launcher 0.2.110 built the game directly**
+(`native-7ec3f5b-47a5e3b07922`, no override needed) — first slice on the
+released launcher. E2E forwarded attempt exit 127 (path), scoped-local after.
+
+- Default (key absent/false): press at parsed distance-80 point on slot 2's
+  ray (hub 213,108; anchor 252,142; point 282,168) -> wheel cancels, held
+  still `minecraft:iron_shovel`, readout byte-identical
+  `[0:minecraft:iron_pickaxe(1),2:minecraft:iron_axe(1)]`;
+  `radial-outside-default.png` (read-opened) shows no tile highlighted.
+- Key on (rewritten across a relaunch; same point): hover screenshot
+  `radial-outside-hover.png` shows the slot-2 tile in its hover shade from
+  outside the ring; press -> held `minecraft:iron_axe`, readout exactly
+  `[0:minecraft:iron_pickaxe(1),2:minecraft:iron_shovel(1)]`.
+- Hub-centre press with the key on: inert (held/readout unchanged exact).
+- SELFTEST inverts in this leg (moved from releaseToSwap):
+  `FAIL: SELFTEST: the outside press traded slot 2 (observed held:
+  'minecraft:iron_axe'), the outside-bounds check is alive` + EXIT:1
+  (`e2e-selftest-0.2.12.log`).
+- Same default run PASS + EXIT:0 (`e2e-launcher-0.2.12.log`): dyed, radial
+  pick/cycle/insert, occupied display, releaseToSwap, swap, recipes, anvil
+  2->9, tooltip, server config, control.
+- Harness defects (not packed; attempts 1-7 + probes kept): the fresh-anvil
+  aim/tp races under heavy saturation worsened — west-face aim, aim-settle
+  loop verified via `looking-at`, numeric look, close-verify, and a
+  position-verified re-tp loop in `tools/anvil_check.py`; the config-leg
+  anvil interact gained an aim-settle loop. Assertions unchanged throughout.
+
+### 0.2.12 ladder (evidence in `toolbelt-clickoutsidebounds/`)
+
+| Step | Route | Result |
+|---|---|---|
+| unit (red) | forwarded | 10 compile errors, TEST_EXIT:101 |
+| unit / clippy / fmt | forwarded | 43 passed / CLIPPY_EXIT:0 / FMT_EXIT:0 |
+| build x2 | forwarded | byte-identical, 75,382 B |
+| check | forwarded | CHECK_EXIT:0, 0.2.12 native-1/7ec3f5b/e59da90 |
+| fits | forwarded | `7ec3f5b  made for`, FITS_EXIT:0 |
+| verify-sdk-package | local | 1/1, VERIFY_EXIT:0 |
+| launcher build | forwarded exit 7 -> **released 0.2.110 local** (no override) | `native-7ec3f5b-47a5e3b07922`, LAUNCHER_EXIT:0 |
+| e2e default | scoped-local | PASS + `EXIT:0` (`e2e-launcher-0.2.12.log`) |
+| e2e SELFTEST | scoped-local | FAIL + `EXIT:1` (`e2e-selftest-0.2.12.log`) |
+| gates | local | check-slice/check-e2e-logs exit 0 (recorded after this section) |
+
+The package: **75,382 B**, SHA-256
+`d4f5460dc10fd30bb70c5023dde8864e11d90b55abe68600e3b46f073ff05d92`, **38
+entries**, no packed `Cargo.lock`, `made_for
+7ec3f5b46c2cd06bff377e8080bffef3e7edff19`. Supersedes 0.2.11 (74,716 B,
+SHA-256 `81ab7891fdd49c8005a0537ef259a6aafc3859dc7ac08b1d212464109910bc95`).
+Held, not published by this slice.
+
+Changelog 0.2.12 for the publisher (verbatim):
+
+"The client allowClickOutsideBounds setting: with it on in
+toolbelt-client.toml, a pointer beyond the wheel's outer circle still
+activates the sector on its angle — for hover and for presses — while the
+hub interior stays inert, and the default off keeps the outside press a
+cancel. Proven in game offscreen on a nine-slot belt holding tools in
+slots 0 and 2: the same parsed outside point (distance 80 on slot 2's ray)
+cancels byte-identical by default and trades slot 2 exactly with the key
+on (hover screenshot read-opened showing the highlighted tile from outside
+the ring), inverted under SELFTEST, with every prior leg (releaseToSwap,
+occupied display, cycle and insert, dyed belt, swap, recipes, anvil,
+tooltip, configs) green in the same run on the released launcher 0.2.110
+build. Wearing the belt remains blocked: re-gated at 7ec3f5b, no
+equip/client-readback surface has landed."
+
 ## Coverage — every family in the jar
 
 | Family (jar) | State | Where |
@@ -1789,12 +1899,12 @@ re-gated at 7ec3f5b, no equip/client-readback surface has landed."
 | sewing-kit upgrade recipes | not ported | needs `sewingkit`, not in the registry |
 | `key.toolbelt.open` swap key (slot-0 trade, both directions) | tested | 0.2.4 swap leg; re-proven at 0.2.6 in `e2e-launcher-0.2.6.log` both directions with exact readouts and the plain-stack differential (key release now routes through `screen_key_released_pre` + the tick poll while the wheel is open); runtime `swap_decision`/`swap_presses` unit tests |
 | full radial menu screen (pick any belt slot from the R-key wheel) | tested | 0.2.6 leg in `e2e-launcher-0.2.6.log`: `ctl key r down` opens the mod screen, clicking the parsed slot-1 anchor trades the held pickaxe for slot 1's axe with the exact readout (slot 0 kept), plain-stackable pick swaps nothing, Escape cancels, SELFTEST inverts; read-opened `radial-open.png` shows pickaxe/axe icons on tiles 0/1 over the `Tool Belt` hub agreeing with the parsed readout. 0.2.8 adds the Insert (-1) sector (always-shown last sector) and the `cycle.*` keys (comma/period direct exchange): cycle next/prev occupied wraparound skipping an empty slot, insert into the first empty slot with occupied slots untouched, empty-hand insert swaps nothing, SELFTEST inverts — exact parsed held stacks and readouts in `e2e-launcher-0.2.8.log`; 0.2.10 makes the display occupied-only upstream-style: parsed wheel labels exactly `0,2,+` on a size-9 belt with tools in 0 and 2, insert hidden with an empty hand (`0,1,2` after the insert filled slot 1) and on a full belt, `displayEmptySlots=true` (client config) shows every slot with no insert — screenshots read-opened agreeing, SELFTEST inverts the labels |
-| wearing the belt (Curios / own belt slot, `onWornTick`) | blocked(no worn-belt equip/client-readback surface at 7ec3f5b) | re-gated at 7ec3f5b in the dyed section and again first in the radial-remainder slice: no slot registration added (`hook:mod_slot_will_change` unchanged owner-called), `MenuSlotPlace.ModItem` backs contents not equipping, `PlayerRef::inventory` still main-only; gate logs `evidence/toolbelt-wearing/gate-grep.txt` (11cd443), `evidence/toolbelt-dyedbelt/gate-grep.txt`, `evidence/toolbelt-radialremainder/wearing-regrep.txt` and `evidence/toolbelt-serverconfig/gate-grep.txt` and `evidence/toolbelt-occupieddisplay/gate-grep.txt` and `evidence/toolbelt-releasetoswap/gate-grep.txt` (7ec3f5b) |
+| wearing the belt (Curios / own belt slot, `onWornTick`) | blocked(no worn-belt equip/client-readback surface at 7ec3f5b) | re-gated at 7ec3f5b in the dyed section and again first in the radial-remainder slice: no slot registration added (`hook:mod_slot_will_change` unchanged owner-called), `MenuSlotPlace.ModItem` backs contents not equipping, `PlayerRef::inventory` still main-only; gate logs `evidence/toolbelt-wearing/gate-grep.txt` (11cd443), `evidence/toolbelt-dyedbelt/gate-grep.txt`, `evidence/toolbelt-radialremainder/wearing-regrep.txt` and `evidence/toolbelt-serverconfig/gate-grep.txt` and `evidence/toolbelt-occupieddisplay/gate-grep.txt` and `evidence/toolbelt-releasetoswap/gate-grep.txt` and `evidence/toolbelt-clickoutsidebounds/gate-grep.txt` (7ec3f5b) |
 | `IItemInBelt` per-item tick | blocked(no worn-belt source) | upstream `tickAllSlots` has no consumer in the jar (no item implements `IItemInBelt`); `hook:player_tick_post` dispatch exists but `inventory_tick` enumerates no mod place |
 | dyed belt (dye component model override) | tested | 0.2.7 leg in `e2e-launcher-0.2.7.log`: belt + red dye crafts one `toolbelt:belt` with parsed `minecraft:dyed_color` exactly 11546150 (0xB02E26) and both ingredients consumed (belt + stone null control); read-opened `dyed-belt.png` shows the red-tinted belt icon in slot 7 with a `Dyed` tooltip line agreeing with the parsed component, plain belt brown with no Dyed line; SELFTEST inverts the colour (FAIL/EXIT:1). The 2.2.10 jar's missing dye recipe is recorded under Upstream defects fixed in the dyed section |
 | custom screen background, player-layer renderer | blocked(no worn-belt source) | `hook:register_entity_layers`/`register_layer_definitions` are catalogued at 11cd443 (client, no in-tree precedent) but upstream draws only for a found worn belt; screen background remains the native menu deviation |
 | tooltips (`text.toolbelt.tooltip`, `Upgrades: %s (%s slots)`) | tested | 0.2.5 `ItemPart::tooltip` leg in `e2e-launcher-0.2.5.log`: read-opened hover screenshots show `Upgrades: 7 (9 slots)` verbatim over the parsed size-9 belt, no belt line over a plain pickaxe, name-only over a plain diamond; cropped pixel differential belt 60,940 > diamond 42,196, inverted under SELFTEST (FAIL/EXIT:1); runtime `tooltip_args` unit test |
-| server config: whitelist/blacklist, `allowAllNonStackableItems`, `anvilUpgrading` | tested | 0.2.9 leg in `e2e-launcher-0.2.9.log`: game-written defaults (`[]`, `[]`, true, auto) refuse stone byte-identical; rewritten (whitelist stone, blacklist pickaxe, flag false, anvil off) across a relaunch admits exactly `[0:minecraft:stone(1)]` with count 64->63, refuses the unlisted axe and the blacklisted pickaxe byte-identical, and the anvil gives no result; SELFTEST inverts the configured stone expectation (FAIL/EXIT:1). One server file carries `anvilUpgrading` (upstream common; recorded deviation). `displayEmptySlots` (client) tested at 0.2.10 (see radial row); `releaseToSwap` (client) tested at 0.2.11 (hover slot 2 + let go trades exactly, hub release inert, empty-hand extracts; default false keeps the slot-0 tap); the other client-display keys (`showBeltOnPlayers`, `clipMouseToCircle`, `allowClickOutsideBounds`, `beltItemScale`, `minecraftHasNoCircles`) remain not ported (documented radial deviations stand) |
+| server config: whitelist/blacklist, `allowAllNonStackableItems`, `anvilUpgrading` | tested | 0.2.9 leg in `e2e-launcher-0.2.9.log`: game-written defaults (`[]`, `[]`, true, auto) refuse stone byte-identical; rewritten (whitelist stone, blacklist pickaxe, flag false, anvil off) across a relaunch admits exactly `[0:minecraft:stone(1)]` with count 64->63, refuses the unlisted axe and the blacklisted pickaxe byte-identical, and the anvil gives no result; SELFTEST inverts the configured stone expectation (FAIL/EXIT:1). One server file carries `anvilUpgrading` (upstream common; recorded deviation). `displayEmptySlots` (client) tested at 0.2.10 (see radial row); `releaseToSwap` (client) tested at 0.2.11 (hover slot 2 + let go trades exactly, hub release inert, empty-hand extracts; default false keeps the slot-0 tap); `allowClickOutsideBounds` (client) tested at 0.2.12 (outside press cancels by default, trades slot 2 with the key on, hub inert; hover screenshots read-opened); the other client-display keys (`showBeltOnPlayers`, `clipMouseToCircle`, `beltItemScale`, `minecraftHasNoCircles`) remain not ported (documented radial deviations stand) |
 | hopper/item-capability (`Capabilities.Item`) | not ported | nothing to attach it to without the worn belt |
 | sounds, particles, creative-tab membership | not ported | cosmetic; `give`/recipes are the tested paths |
 
@@ -1914,7 +2024,7 @@ instead of inserting one."*
 
 ## Files
 
-- `horizon-mod.toml` — the only manifest: `id = "toolbelt"`, `version = "0.2.11"`,
+- `horizon-mod.toml` — the only manifest: `id = "toolbelt"`, `version = "0.2.12"`,
   `api = "0.2"`, `side = "both"`, `[native]` pinned to `7ec3f5b` / `e59da90`.
 - `Cargo.toml` — one crate; the only dependency is `horizon-mod-api` from
   `.horizon/sdk/`.
@@ -1933,9 +2043,9 @@ instead of inserting one."*
 - `tools/e2e.sh`, `tools/craft_check.py`, `tools/anvil_check.py`,
   `tools/dye_check.py` — the in-game scenario and its recipe/menu drivers
   (they need a launcher-built game).
-- `toolbelt.hmod` — the delivered package, **74,716 B**, SHA-256
-  `81ab7891fdd49c8005a0537ef259a6aafc3859dc7ac08b1d212464109910bc95`, 38 entries
-  (0.2.11 at `7ec3f5b`; supersedes the 0.2.10 line in the occupieddisplay section).
+- `toolbelt.hmod` — the delivered package, **75,382 B**, SHA-256
+  `d4f5460dc10fd30bb70c5023dde8864e11d90b55abe68600e3b46f073ff05d92`, 38 entries
+  (0.2.12 at `7ec3f5b`; supersedes the 0.2.11 line in the releasetoswap section).
 - `FINDINGS.md`, `VALIDATION.md`, this file.
 - Evidence: `../_shared/evidence/toolbelt/` (`sdk-*.log`, `sdk-uses.json`,
   `sdk-sha256.txt`, `upgrade-test-red.log`, `sdk-fresh-clone.md` for determinism and
@@ -1981,16 +2091,18 @@ or body slot, and a client worn-belt readback; the gate logs in
 `evidence/toolbelt-releasetoswap/gate-grep.txt` (7ec3f5b) are the checklist —
 `MenuSlotPlace.ModItem` contents-backing and `menu_slot_pickup` are the newest
 near-miss surfaces). The next landed slice after that re-gate is the
-`allowClickOutsideBounds` client key (upstream client default false in
-`ClientConfig`, `ConfigData.java:185-188`: a press outside the ring's
-inner radius still activates the sector under that angle instead of
-cancelling). It fits the tier (content + machines: the landed client config
-file and wheel press generalised by one key). The in-game assertion that
-would prove it: with `allowClickOutsideBounds = true` rewritten across a
-relaunch, a mouse press just inside the hub radius on slot 2's parsed
-sector angle trades slot 2 exactly (parsed held stack + exact readout),
-where the default false setting cancels byte-identical (the existing
-click-outside behaviour), inverted under `SELFTEST`. Gate the upstream
-outside-press resolution first and report `blocked(<symbol>)` precisely if
-it is absent. Sewing-kit upgrades remain blocked on the `sewingkit` mod
-not being in the registry.
+`clipMouseToCircle` client key (upstream client default false in
+`ClientConfig`, `ConfigData.java:183-186`: the pointer is warped back onto
+the ring while the wheel is open, and `processMouse` then also selects
+sectors beyond the outer radius, `GenericRadialMenu.java:452,461ff`). It
+fits the tier (content + machines: the landed client config file and wheel
+pointer generalised by one key). The in-game assertion that would prove
+it: with `clipMouseToCircle = true` rewritten across a relaunch, the wheel
+opened on a belt holding tools in slots 0 and 2, the pointer moved beyond
+the outer radius on slot 2's parsed sector angle -> the slot-2 tile reads
+hovered (screenshot read-opened) and a let-go/press trades slot 2 exactly,
+where the default false setting leaves the outside point unselected
+(existing outside-default leg), inverted under `SELFTEST`. Gate the
+pointer-warp read first and report `blocked(<symbol>)` precisely if it is
+absent. Sewing-kit upgrades remain blocked on the `sewingkit` mod not
+being in the registry.

@@ -39,7 +39,7 @@ use crate::runtime::{
     SWAP_KEY_ID, ServerConfig, SwapDecision, TOOLTIP_KEY, VisibleSector, allows, clamp_size,
     cycle_target, dyed_look, find_insertion, format_client_display, format_config, insert_target,
     is_upgrade_material, parse_client_display, parse_config, pick_command, pick_decision_with,
-    release_action, sector_at, sector_center, slot_count, tooltip_args, upgrade_cost,
+    release_action, sector_at_with, sector_center, slot_count, tooltip_args, upgrade_cost,
     upgraded_size, visible_sectors,
 };
 
@@ -560,7 +560,12 @@ impl Hooks for Mod {
                             None
                         } else {
                             let centre = [radial.size[0] / 2.0, radial.size[1] / 2.0];
-                            sector_at(event.screen.mouse, centre, radial.visible.len())
+                            sector_at_with(
+                                event.screen.mouse,
+                                centre,
+                                radial.visible.len(),
+                                state.client.allow_click_outside_bounds,
+                            )
                                 .and_then(|index| radial.visible.get(index).copied())
                         }
                     })
@@ -601,7 +606,12 @@ impl Hooks for Mod {
         let centre = [radial.size[0] / 2.0, radial.size[1] / 2.0];
         // The wheel's sectors are the currently visible ones (occupied slots
         // and maybe insert); the pressed sector queues that sector's action.
-        match sector_at(event.screen.mouse, centre, radial.visible.len())
+        match sector_at_with(
+            event.screen.mouse,
+            centre,
+            radial.visible.len(),
+            state.client.allow_click_outside_bounds,
+        )
             .and_then(|sector| radial.visible.get(sector).copied())
         {
             Some(VisibleSector::Insert) => state.radial_insert = true,
@@ -637,7 +647,12 @@ impl Hooks for Mod {
         let draw = &mut *event.draw;
         let size = draw.size();
         let centre = [size[0] / 2.0, size[1] / 2.0];
-        let hovered = sector_at(event.screen.mouse, centre, sectors);
+        let hovered = sector_at_with(
+            event.screen.mouse,
+            centre,
+            sectors,
+            locked(&self.state).client.allow_click_outside_bounds,
+        );
         let mut state = locked(&self.state);
         let Some(radial) = state.radial.as_mut() else {
             return;

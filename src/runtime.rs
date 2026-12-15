@@ -413,13 +413,28 @@ pub fn sector_center(index: usize, count: usize, centre: [f32; 2]) -> [f32; 2] {
 /// is inside the ring `[RADIAL_RADIUS_IN, RADIAL_RADIUS_OUT)`. The hub and
 /// everything outside the ring pick nothing — upstream's click-outside cancel.
 pub fn sector_at(mouse: [f32; 2], centre: [f32; 2], count: usize) -> Option<usize> {
+    sector_at_with(mouse, centre, count, false)
+}
+
+/// [`sector_at`] with upstream's outside-bounds rule
+/// (`GenericRadialMenu.java:452`): the pointer must be at or beyond the
+/// inner radius, and beyond the outer radius only when
+/// `allow_click_outside_bounds` is on. The hub interior never selects.
+pub fn sector_at_with(
+    mouse: [f32; 2],
+    centre: [f32; 2],
+    count: usize,
+    allow_click_outside_bounds: bool,
+) -> Option<usize> {
     if count == 0 {
         return None;
     }
     let dx = mouse[0] - centre[0];
     let dy = mouse[1] - centre[1];
     let distance = (dx * dx + dy * dy).sqrt();
-    if !(RADIAL_RADIUS_IN..RADIAL_RADIUS_OUT).contains(&distance) {
+    if distance < RADIAL_RADIUS_IN
+        || (!allow_click_outside_bounds && distance >= RADIAL_RADIUS_OUT)
+    {
         return None;
     }
     let count = count as f64;
@@ -495,6 +510,9 @@ pub struct ClientDisplay {
     /// `releaseToSwap` (`ConfigData.java:177-180`): letting go of the open
     /// key trades the hovered sector instead of closing/tapping.
     pub release_to_swap: bool,
+    /// `allowClickOutsideBounds` (`ConfigData.java:185-188`): a pointer
+    /// beyond the outer radius still activates its sector.
+    pub allow_click_outside_bounds: bool,
 }
 
 fn client_bool(text: &str, key: &str) -> bool {
@@ -518,6 +536,7 @@ pub fn parse_client_display(text: &str) -> ClientDisplay {
     ClientDisplay {
         display_empty_slots: client_bool(text, "displayEmptySlots"),
         release_to_swap: client_bool(text, "releaseToSwap"),
+        allow_click_outside_bounds: client_bool(text, "allowClickOutsideBounds"),
     }
 }
 
@@ -531,8 +550,10 @@ pub fn format_client_display(display: &ClientDisplay) -> String {
          displayEmptySlots = {}\n\
          # Releasing the menu key (R) will activate the swap on the hovered\n\
          # sector. Requires a click otherwise (default).\n\
-         releaseToSwap = {}\n",
-        display.display_empty_slots, display.release_to_swap
+         releaseToSwap = {}\n\
+         # Allow clicking outside the outer circle to activate the items.\n\
+         allowClickOutsideBounds = {}\n",
+        display.display_empty_slots, display.release_to_swap, display.allow_click_outside_bounds
     )
 }
 
@@ -1251,19 +1272,60 @@ mod tests {
     fn the_client_config_carries_the_display_keys() {
         let default = parse_client_display("");
         assert!(!default.display_empty_slots && !default.release_to_swap);
+        assert!(!default.allow_click_outside_bounds);
         let parsed = parse_client_display(
-            "# comment\ndisplayEmptySlots = true\nreleaseToSwap = true\n",
+            "# comment\ndisplayEmptySlots = true\nreleaseToSwap = true\nallowClickOutsideBounds = true\n",
         );
         assert!(parsed.display_empty_slots && parsed.release_to_swap);
-        let malformed = parse_client_display("displayEmptySlots = perhaps\nreleaseToSwap = 1\n");
+        assert!(parsed.allow_click_outside_bounds);
+        let malformed = parse_client_display(
+            "displayEmptySlots = perhaps\nreleaseToSwap = 1\nallowClickOutsideBounds = yes\n",
+        );
         assert!(
-            !malformed.display_empty_slots && !malformed.release_to_swap,
-            "malformed values keep the upstream defaults (both false)"
+            !malformed.display_empty_slots
+                && !malformed.release_to_swap
+                && !malformed.allow_click_outside_bounds,
+            "malformed values keep the upstream defaults (all false)"
         );
         let formatted = format_client_display(&parsed);
         assert!(formatted.contains("displayEmptySlots = true"));
         assert!(formatted.contains("releaseToSwap = true"));
+        assert!(formatted.contains("allowClickOutsideBounds = true"));
         assert_eq!(parse_client_display(&formatted), parsed);
+    }
+
+    #[test]
+    fn only_outside_bounds_extends_the_ring_never_the_hub() {
+        // Upstream processMouse (GenericRadialMenu.java:452): a sector is
+        // selected iff d >= radiusIn && (d < radiusOut || outside allowed).
+        // Along slot 2's centre ray of a 3-sector wheel:
+        let centre = [100.0, 100.0];
+        let at_dist = |distance: f32| {
+            let c = sector_center(2, 3, centre);
+            let scale = distance / RADIAL_ITEM_RADIUS;
+            [
+                centre[0] + (c[0] - centre[0]) * scale,
+                centre[1] + (c[1] - centre[1]) * scale,
+            ]
+        };
+        assert_eq!(sector_at_with(at_dist(45.0), centre, 3, false), Some(2));
+        assert_eq!(sector_at_with(at_dist(45.0), centre, 3, true), Some(2));
+        assert_eq!(
+            sector_at_with(at_dist(80.0), centre, 3, false),
+            None,
+            "beyond the outer radius cancels by default"
+        );
+        assert_eq!(
+            sector_at_with(at_dist(80.0), centre, 3, true),
+            Some(2),
+            "outside bounds activates the sector on its angle"
+        );
+        assert_eq!(
+            sector_at_with(at_dist(15.0), centre, 3, true),
+            None,
+            "inside the hub never selects, at either setting"
+        );
+        assert_eq!(sector_at_with(at_dist(80.0), centre, 3, true), sector_at_with(at_dist(80.0), centre, 3, true));
     }
 
     #[test]

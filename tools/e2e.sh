@@ -47,6 +47,9 @@
 #      the tinted model — strongly-red icon pixels the plain belt's frame has
 #      none of, read from the screenshots after the run.
 #      SELFTEST=1 inverts in leg 18 below, not here.
+#  21. allowClickOutsideBounds: a press beyond the outer radius on slot 2's
+#     angle cancels by default and trades with the key on; the hub centre
+#     stays inert; SELFTEST inverts the traded held stack in this leg.
 #  20. releaseToSwap: with the client key on, letting go of the open key
 #     over slot 2 trades it (hover screenshot read after the run), over the
 #     hub is inert, and with an empty hand extracts; SELFTEST inverts the
@@ -69,7 +72,7 @@
 #     the first empty slot leaving occupied slots untouched, and with an
 #     empty hand swaps nothing. SELFTEST inverts at the end of this leg.
 #
-# SELFTEST=1 inverts in leg 20 below (after every prior leg has run green
+# SELFTEST=1 inverts in leg 21 below (after every prior leg has run green
 # in the same run): it proves the assertions are not vacuous. Earlier legs'
 # SELFTEST inversions were removed as the inversion moved down.
 set -euo pipefail
@@ -1153,12 +1156,28 @@ ctl command "item replace entity @s hotbar.1 with toolbelt:pouch 1" >/dev/null
 ctl command "execute in minecraft:the_end run setblock 2 64 0 minecraft:anvil" >/dev/null
 ctl wait 3
 ctl command "tp @s 1.5 64 0.5" >/dev/null
-ctl wait 12
+ctl wait 20
 ctl select 5 >/dev/null
 ctl wait 2
-ctl look-at-block 2 64 0 west >/dev/null
-ctl wait 4
-ctl interact 2 64 0 >/dev/null
+# Aim until the crosshair actually rests on the anvil (turns can still be
+# in flight under load); the station assertion below is unchanged.
+AIMED_OK=0
+for aim_try in 1 2 3 4 5 6; do
+    ctl look-at-block 2 64 0 west >/dev/null || true
+    ctl wait 10 >/dev/null
+    AIM_POS=$(ctl looking-at | jq -c '.block.pos // empty')
+    echo "  anvil aim try $aim_try: looking-at pos $AIM_POS"
+    if [ "$AIM_POS" = "[2,64,0]" ]; then
+        AIMED_OK=1
+        break
+    fi
+done
+[ "$AIMED_OK" = 1 ] || fail "the anvil aim never settled for the off control (last looking-at pos: $AIM_POS)"
+ctl interact 2 64 0 >/dev/null || {
+    ctl look-at-block 2 64 0 west >/dev/null || true
+    ctl wait 8 >/dev/null
+    ctl interact 2 64 0 >/dev/null || fail "the anvil interact was refused for the off control"
+}
 ctl wait 6
 station_now=$(ctl menu | jq -r '.station // ""')
 echo "  anvil station with anvilUpgrading=off: $station_now"
@@ -1347,10 +1366,8 @@ line=$(info)
 echo "readout after the release trade: $line"
 [ "$line" = "toolbelt:belt size=9 slots=2/9 contents=[0:minecraft:iron_pickaxe(1),2:minecraft:iron_axe(1)]" ] \
     || fail "the release trade did not put exactly the axe in slot 2 with slot 0 kept: $line"
-if [ "$SELFTEST" = 1 ]; then
-    [ "$held_now" = "minecraft:iron_pickaxe" ] \
-        || fail "SELFTEST: letting go over slot 2 traded it (observed held: '$held_now'), the release check is alive"
-fi
+# SELFTEST=1 no longer inverts here: the inversion moved to the
+# allowClickOutsideBounds leg below (after every prior leg, this included).
 say "release control: letting go over the hub trades nothing"
 ctl select minecraft:iron_shovel >/dev/null
 ctl wait 3
@@ -1404,6 +1421,175 @@ echo "readout after the empty-hand release: $line"
     || fail "the empty-hand release did not leave exactly the pickaxe in slot 0: $line"
 echo "release PASS: releaseToSwap trades the hovered slot 2 on let-go (held and readout exact), the hub release is inert, and an empty-hand release extracts slot 2"
 
+say "allowClickOutsideBounds: an outside press cancels by default and trades with the key on"
+# Current launch state (release leg end): size-9 belt [0:pickaxe], axe in
+# inventory. Rebuild [0:pickaxe, 2:axe] with the shovel in hand.
+select_belt
+before=$(info)
+echo "readout before the outside setup puts: $before"
+[ "$before" = "toolbelt:belt size=9 slots=1/9 contents=[0:minecraft:iron_pickaxe(1)]" ] \
+    || fail "the belt before the outside setup is not exactly pickaxe slot 0: $before"
+ctl give minecraft:iron_shovel 1 >/dev/null
+ctl wait 4
+select_belt
+ctl chat "/toolbelt put minecraft:iron_shovel 1" >/dev/null
+ctl wait 4
+ctl chat "/toolbelt put minecraft:iron_axe 1" >/dev/null
+ctl wait 4
+ctl chat "/toolbelt take 1" >/dev/null
+ctl wait 4
+select_belt
+before=$(info)
+echo "readout before the outside presses: $before"
+[ "$before" = "toolbelt:belt size=9 slots=2/9 contents=[0:minecraft:iron_pickaxe(1),2:minecraft:iron_axe(1)]" ] \
+    || fail "the belt before the outside presses is not exactly pickaxe slot 0 + axe slot 2: $before"
+outside_point() { # hub-pt anchor-pt -> "X Y" at distance 80 from hub along the anchor ray
+    local hx hy px py
+    read hx hy <<<"$1"
+    read px py <<<"$2"
+    awk -v hx="$hx" -v hy="$hy" -v px="$px" -v py="$py" 'BEGIN { printf "%d %d", hx + (px-hx)*80/45, hy + (py-hy)*80/45 }'
+}
+hub_centre() { # ui-json -> "X Y" midpoint of the anchor bounds
+    jq -r '[.widgets[]?.bounds | if type == "array" then . else [.x, .y, .w, .h] end] | "\((((map(.[0]) | min) + (map(.[0] + .[2]) | max)) / 2 | floor)) \((((map(.[1]) | min) + (map(.[1] + .[3]) | max)) / 2 | floor))"' <<<"$1"
+}
+ctl select minecraft:iron_shovel >/dev/null
+ctl wait 3
+held_now=$(ctl inventory | jq -r '.held.item // empty')
+echo "held before the default outside press: $held_now"
+[ "$held_now" = "minecraft:iron_shovel" ] || fail "the shovel is not held before the default outside press: $held_now"
+ctl key r down >/dev/null || fail "ctl key r down (outside default) was refused"
+ctl wait 15 >/dev/null
+screen_now=$(ctl state | jq -r '.screen // ""')
+echo "screen with the wheel open (outside default): $screen_now"
+[ "$screen_now" = "mod" ] || fail "the radial wheel did not open for the outside default (screen=$screen_now)"
+ui_rel=$(ctl ui)
+WHEEL_LABELS=$(jq -r '[.widgets[]? | .label // empty] | join(",")' <<<"$ui_rel")
+echo "  wheel widget labels (parsed, outside default): $WHEEL_LABELS"
+[ "$WHEEL_LABELS" = "0,2,+" ] || fail "the outside-default wheel does not show exactly slots 0, 2 and insert (labels: $WHEEL_LABELS)"
+PT2=$(wheel_anchor "2" "$ui_rel")
+HUB_PT=$(hub_centre "$ui_rel")
+echo "  hub centre (parsed): $HUB_PT; slot-2 anchor (parsed): $PT2"
+[ -n "$PT2" ] && [ -n "$HUB_PT" ] || fail "could not parse hub/anchor for the outside default press"
+OP_PT=$(outside_point "$HUB_PT" "$PT2")
+echo "  outside press point (parsed geometry, distance 80 on slot 2's ray): $OP_PT"
+ctl scroll-at $OP_PT 0 >/dev/null
+ctl wait 10 >/dev/null
+ctl screenshot "$RADIAL_DIR/radial-outside-default.png" >/dev/null 2>&1 || fail "the outside-default screenshot did not run"
+echo "  radial outside-default screenshot: $RADIAL_DIR/radial-outside-default.png (expect NO tile highlighted: outside selection is off)"
+ctl click-at $OP_PT >/dev/null || fail "the default outside press failed"
+ctl wait 8 >/dev/null
+ctl key r up >/dev/null 2>&1 || true
+ctl wait 5 >/dev/null
+screen_now=$(ctl state | jq -r '.screen // ""')
+echo "screen after the default outside press: $screen_now"
+[ "$screen_now" = "playing" ] || fail "the default outside press did not cancel the wheel (screen=$screen_now)"
+held_now=$(ctl inventory | jq -r '.held.item // empty')
+echo "held after the default outside press: $held_now"
+[ "$held_now" = "minecraft:iron_shovel" ] || fail "the default outside press changed the held stack: $held_now"
+select_belt
+line=$(info)
+echo "readout after the default outside press: $line"
+[ "$line" = "$before" ] || fail "the default outside press changed the belt: '$before' -> '$line'"
+# Rewrite the client setting and relaunch the same world.
+ctl quit >/dev/null 2>&1 || true
+sleep 2
+CLIENT_CFG=""
+for f in $(find "$SCRATCH" -name 'toolbelt-client.toml'); do CLIENT_CFG=$f; done
+[ -n "$CLIENT_CFG" ] || fail "no toolbelt-client.toml found for the outside leg"
+if grep -q '^allowClickOutsideBounds =' "$CLIENT_CFG"; then
+    sed -i 's/^allowClickOutsideBounds = .*/allowClickOutsideBounds = true/' "$CLIENT_CFG"
+else
+    echo 'allowClickOutsideBounds = true' >> "$CLIENT_CFG"
+fi
+sed -i 's/^releaseToSwap = .*/releaseToSwap = false/' "$CLIENT_CFG"
+grep -E '^(displayEmptySlots|releaseToSwap|allowClickOutsideBounds) =' "$CLIENT_CFG" || true
+rm -f "$SOCK"
+"$CTL" --socket "$SOCK" launch \
+    --game "$GAME" --world ToolBeltE2E --seed 20261109 --creative --offscreen --wait \
+    --game-dir "$SCRATCH/game" --resources "$RES"
+ctl wait-ready 180
+ctl command "execute in minecraft:the_end run tp @s 0.5 64 0.5" >/dev/null
+ctl wait 5
+ctl command "execute in minecraft:the_end run fill -8 63 -8 8 63 8 minecraft:stone" >/dev/null
+ctl command "execute in minecraft:the_end run fill -8 64 -8 8 72 8 minecraft:air" >/dev/null
+ctl wait 3
+select_belt
+before=$(info)
+echo "readout before the outside-bounds press: $before"
+[ "$before" = "toolbelt:belt size=9 slots=2/9 contents=[0:minecraft:iron_pickaxe(1),2:minecraft:iron_axe(1)]" ] \
+    || fail "the belt after relaunch is not exactly pickaxe slot 0 + axe slot 2: $before"
+ctl select minecraft:iron_shovel >/dev/null
+ctl wait 3
+held_now=$(ctl inventory | jq -r '.held.item // empty')
+echo "held before the outside-bounds press: $held_now"
+[ "$held_now" = "minecraft:iron_shovel" ] || fail "the shovel is not held before the outside-bounds press: $held_now"
+ctl key r down >/dev/null || fail "ctl key r down (outside bounds) was refused"
+ctl wait 15 >/dev/null
+screen_now=$(ctl state | jq -r '.screen // ""')
+echo "screen with the wheel open (outside bounds): $screen_now"
+[ "$screen_now" = "mod" ] || fail "the radial wheel did not open for the outside-bounds leg (screen=$screen_now)"
+ui_rel=$(ctl ui)
+WHEEL_LABELS=$(jq -r '[.widgets[]? | .label // empty] | join(",")' <<<"$ui_rel")
+echo "  wheel widget labels (parsed, outside bounds open): $WHEEL_LABELS"
+[ "$WHEEL_LABELS" = "0,2,+" ] || fail "the outside-bounds wheel does not show exactly slots 0, 2 and insert (labels: $WHEEL_LABELS)"
+PT2=$(wheel_anchor "2" "$ui_rel")
+HUB_PT=$(hub_centre "$ui_rel")
+echo "  hub centre (parsed): $HUB_PT; slot-2 anchor (parsed): $PT2"
+[ -n "$PT2" ] && [ -n "$HUB_PT" ] || fail "could not parse hub/anchor for the outside-bounds press"
+OP_PT=$(outside_point "$HUB_PT" "$PT2")
+echo "  outside press point (parsed geometry, distance 80 on slot 2's ray): $OP_PT"
+ctl scroll-at $OP_PT 0 >/dev/null
+ctl wait 10 >/dev/null
+ctl screenshot "$RADIAL_DIR/radial-outside-hover.png" >/dev/null 2>&1 || fail "the outside-bounds hover screenshot did not run"
+echo "  radial outside-bounds hover screenshot: $RADIAL_DIR/radial-outside-hover.png (expect the slot-2 tile highlighted from outside the ring)"
+ctl click-at $OP_PT >/dev/null || fail "the outside-bounds press failed"
+ctl wait 8 >/dev/null
+ctl key r up >/dev/null 2>&1 || true
+ctl wait 5 >/dev/null
+screen_now=$(ctl state | jq -r '.screen // ""')
+echo "screen after the outside-bounds press: $screen_now"
+[ "$screen_now" = "playing" ] || fail "the wheel stayed open after the outside-bounds trade (screen=$screen_now)"
+held_now=$(ctl inventory | jq -r '.held.item // empty')
+echo "held after the outside-bounds press: $held_now"
+[ "$held_now" = "minecraft:iron_axe" ] \
+    || fail "the outside press did not trade the held shovel for slot 2's axe: $held_now"
+select_belt
+line=$(info)
+echo "readout after the outside-bounds press: $line"
+[ "$line" = "toolbelt:belt size=9 slots=2/9 contents=[0:minecraft:iron_pickaxe(1),2:minecraft:iron_shovel(1)]" ] \
+    || fail "the outside press did not put exactly the shovel in slot 2 with slot 0 kept: $line"
+if [ "$SELFTEST" = 1 ]; then
+    [ "$held_now" = "minecraft:iron_shovel" ] \
+        || fail "SELFTEST: the outside press traded slot 2 (observed held: '$held_now'), the outside-bounds check is alive"
+fi
+say "outside control: a hub-centre press is inert even with the key on"
+ctl select minecraft:iron_axe >/dev/null
+ctl wait 3
+ctl key r down >/dev/null || fail "ctl key r down (hub control) was refused"
+ctl wait 15 >/dev/null
+screen_now=$(ctl state | jq -r '.screen // ""')
+echo "screen with the wheel open (hub control): $screen_now"
+[ "$screen_now" = "mod" ] || fail "the radial wheel did not open for the hub control (screen=$screen_now)"
+ui_rel=$(ctl ui)
+HUB_PT=$(hub_centre "$ui_rel")
+echo "  hub centre (parsed): $HUB_PT"
+ctl click-at $HUB_PT >/dev/null || fail "the hub-centre press failed"
+ctl wait 8 >/dev/null
+ctl key r up >/dev/null 2>&1 || true
+ctl wait 5 >/dev/null
+screen_now=$(ctl state | jq -r '.screen // ""')
+echo "screen after the hub-centre press: $screen_now"
+[ "$screen_now" = "playing" ] || fail "the wheel stayed open after the hub-centre press (screen=$screen_now)"
+held_now=$(ctl inventory | jq -r '.held.item // empty')
+echo "held after the hub-centre press: $held_now"
+[ "$held_now" = "minecraft:iron_axe" ] || fail "the hub-centre press changed the held stack: $held_now"
+select_belt
+line=$(info)
+echo "readout after the hub-centre press: $line"
+[ "$line" = "toolbelt:belt size=9 slots=2/9 contents=[0:minecraft:iron_pickaxe(1),2:minecraft:iron_shovel(1)]" ] \
+    || fail "the hub-centre press changed the belt: $line"
+echo "outside PASS: the default outside press cancels byte-identical, allowClickOutsideBounds=true trades slot 2 from outside the ring, and the hub centre stays inert"
+
 if [ -n "$CONTROL_GAME" ]; then
     say "control: the same world on a game without the package"
     ctl quit >/dev/null 2>&1 || true
@@ -1425,4 +1611,4 @@ if [ -n "$CONTROL_GAME" ]; then
     echo "  without the package: /toolbelt answered nothing"
 fi
 
-echo "PASS: the belt stores tools, refuses stackables, overflow and container-bearing shulker boxes and bundles, shows them in its menu, gives one back on a click, takes an off-hand tool on a right-click by both click paths (right_click_block insert without opening the chest, use_item in the air), opens and refreshes its menu from a block click, sneak-extracts exactly through both paths, trades the held stack with belt slot 0 on the swap key in both directions while a plain stack swaps nothing, opens its radial wheel on the swap key and picks belt slot 1 from the screen (held becomes the axe, the pickaxe lands in slot 1 with slot 0 kept) while a plain stack picked from the screen swaps nothing and Escape cancels, keeps a tool in the belt when the inventory cannot take it, its belt and pouch recipes craft in a table, a belt with one red dye crafts the exact dyed_color 0xB02E26 tinted model while belt + stone crafts nothing, a pouch takes it from two to nine anvil slots at the jar's level costs, and its tooltip draws the Upgrades line over the size-9 belt (strictly larger box than a plain diamond's, verbatim wording read from the screenshots), and its server config defaults refuse stone while a rewritten whitelist admits it exactly with the flag off, the blacklist refusing its pickaxe and anvilUpgrading=off giving no anvil result across a relaunch, and its wheel shows occupied slots only (insert hidden with an empty hand or a full belt) while displayEmptySlots=true shows every slot, and with releaseToSwap on letting go of the open key trades the hovered slot (inert over the hub, extracting with an empty hand)"
+echo "PASS: the belt stores tools, refuses stackables, overflow and container-bearing shulker boxes and bundles, shows them in its menu, gives one back on a click, takes an off-hand tool on a right-click by both click paths (right_click_block insert without opening the chest, use_item in the air), opens and refreshes its menu from a block click, sneak-extracts exactly through both paths, trades the held stack with belt slot 0 on the swap key in both directions while a plain stack swaps nothing, opens its radial wheel on the swap key and picks belt slot 1 from the screen (held becomes the axe, the pickaxe lands in slot 1 with slot 0 kept) while a plain stack picked from the screen swaps nothing and Escape cancels, keeps a tool in the belt when the inventory cannot take it, its belt and pouch recipes craft in a table, a belt with one red dye crafts the exact dyed_color 0xB02E26 tinted model while belt + stone crafts nothing, a pouch takes it from two to nine anvil slots at the jar's level costs, and its tooltip draws the Upgrades line over the size-9 belt (strictly larger box than a plain diamond's, verbatim wording read from the screenshots), and its server config defaults refuse stone while a rewritten whitelist admits it exactly with the flag off, the blacklist refusing its pickaxe and anvilUpgrading=off giving no anvil result across a relaunch, and its wheel shows occupied slots only (insert hidden with an empty hand or a full belt) while displayEmptySlots=true shows every slot, and with releaseToSwap on letting go of the open key trades the hovered slot (inert over the hub, extracting with an empty hand), and a press outside the ring cancels by default but trades its sector with allowClickOutsideBounds on"

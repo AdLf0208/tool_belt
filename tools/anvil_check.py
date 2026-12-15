@@ -94,6 +94,13 @@ def main():
         for attempt in range(4):
             run("close")
             wait(3)
+            # A screen left open suppresses look turns (the pointer belongs
+            # to the screen); make sure the world view is back before aiming.
+            for _close in range(3):
+                if run("state").get("screen") in (None, "playing"):
+                    break
+                run("key", "esc", "tap")
+                wait(10)
             run("setblock", x, y, z, "minecraft:air")
             run("setblock", x, y, z, "minecraft:anvil")
             wait(2)
@@ -101,8 +108,14 @@ def main():
             # left the player elsewhere, and `interact` refuses a block out of reach.
             run("command", f"tp @s {float(x) - 0.5} {y} {float(z) + 0.5}")
             # Under machine load a teleport can take well over a few ticks to
-            # land; interacting before arrival reads as out-of-reach.
-            wait(12)
+            # land (or not land at all before the next commands race past
+            # it); re-issue until the player is actually beside the anvil.
+            for _tp in range(6):
+                wait(12)
+                pos = (run("state").get("player") or {}).get("position") or []
+                if len(pos) == 3 and abs(pos[0] - (float(x) - 0.5)) < 0.6 and abs(pos[2] - (float(z) + 0.5)) < 0.6 and abs(pos[1] - float(y)) < 1.6:
+                    break
+                run("command", f"tp @s {float(x) - 0.5} {y} {float(z) + 0.5}")
             # An empty hotbar slot is selected: a belt in hand would open the belt
             # menu on the right click instead of the anvil.
             run("select", "5")
@@ -116,6 +129,10 @@ def main():
             settled = False
             for _aim in range(8):
                 run("look-at-block", x, y, z, "west")
+                # The west face from the stand spot (x-0.5, z+0.5) is due
+                # east and ~49.5 degrees down; set it numerically too in
+                # case an eased turn is still fighting the block aim.
+                run("look", "-90", "49.55")
                 wait(10)
                 aimed = run("looking-at")
                 target = aimed.get("block") or {}
