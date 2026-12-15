@@ -47,6 +47,9 @@
 #      the tinted model — strongly-red icon pixels the plain belt's frame has
 #      none of, read from the screenshots after the run.
 #      SELFTEST=1 inverts in leg 18 below, not here.
+#  22. clipMouseToCircle: a beyond-radius point on slot 2's angle selects
+#     and trades it with the key on (hover screenshot read after the run);
+#     SELFTEST inverts the traded held stack in this leg.
 #  21. allowClickOutsideBounds: a press beyond the outer radius on slot 2's
 #     angle cancels by default and trades with the key on; the hub centre
 #     stays inert; SELFTEST inverts the traded held stack in this leg.
@@ -72,7 +75,7 @@
 #     the first empty slot leaving occupied slots untouched, and with an
 #     empty hand swaps nothing. SELFTEST inverts at the end of this leg.
 #
-# SELFTEST=1 inverts in leg 21 below (after every prior leg has run green
+# SELFTEST=1 inverts in leg 22 below (after every prior leg has run green
 # in the same run): it proves the assertions are not vacuous. Earlier legs'
 # SELFTEST inversions were removed as the inversion moved down.
 set -euo pipefail
@@ -1159,27 +1162,35 @@ ctl command "tp @s 1.5 64 0.5" >/dev/null
 ctl wait 20
 ctl select 5 >/dev/null
 ctl wait 2
-# Aim until the crosshair actually rests on the anvil (turns can still be
-# in flight under load); the station assertion below is unchanged.
-AIMED_OK=0
-for aim_try in 1 2 3 4 5 6; do
-    ctl look-at-block 2 64 0 west >/dev/null || true
-    ctl wait 10 >/dev/null
-    AIM_POS=$(ctl looking-at | jq -c '.block.pos // empty')
-    echo "  anvil aim try $aim_try: looking-at pos $AIM_POS"
-    if [ "$AIM_POS" = "[2,64,0]" ]; then
-        AIMED_OK=1
-        break
-    fi
-done
-[ "$AIMED_OK" = 1 ] || fail "the anvil aim never settled for the off control (last looking-at pos: $AIM_POS)"
-ctl interact 2 64 0 >/dev/null || {
-    ctl look-at-block 2 64 0 west >/dev/null || true
-    ctl wait 8 >/dev/null
-    ctl interact 2 64 0 >/dev/null || fail "the anvil interact was refused for the off control"
-}
+# Face-arg interact clicks the west face directly (no crosshair needed,
+# probe-proven); the aim loop below is only the fallback.
+ctl interact 2 64 0 west >/dev/null || true
 ctl wait 6
 station_now=$(ctl menu | jq -r '.station // ""')
+if [ "$station_now" != "Anvil" ]; then
+    # Aim until the crosshair actually rests on the anvil (turns can still
+    # be in flight under load); the station assertion below is unchanged.
+    AIMED_OK=0
+    for aim_try in 1 2 3 4 5 6 7 8; do
+        ctl look-at-block 2 64 0 west >/dev/null || true
+        ctl look -90 49.55 >/dev/null || true
+        ctl wait 10 >/dev/null
+        AIM_POS=$(ctl looking-at | jq -c '.block.pos // empty')
+        echo "  anvil aim try $aim_try: looking-at pos $AIM_POS"
+        if [ "$AIM_POS" = "[2,64,0]" ]; then
+            AIMED_OK=1
+            break
+        fi
+    done
+    [ "$AIMED_OK" = 1 ] || fail "the anvil aim never settled for the off control (last looking-at pos: $AIM_POS)"
+    ctl interact 2 64 0 west >/dev/null || {
+        ctl look-at-block 2 64 0 west >/dev/null || true
+        ctl wait 8 >/dev/null
+        ctl interact 2 64 0 west >/dev/null || fail "the anvil interact was refused for the off control"
+    }
+    ctl wait 6
+    station_now=$(ctl menu | jq -r '.station // ""')
+fi
 echo "  anvil station with anvilUpgrading=off: $station_now"
 [ "$station_now" = "Anvil" ] || fail "the anvil did not open as an Anvil station for the off control (station=$station_now)"
 belt_slot_id=$(ctl menu | jq -r '[.slots[]? | select(.stack.item == "toolbelt:belt" and .slot < 36) | .slot][0] // empty')
@@ -1558,10 +1569,8 @@ line=$(info)
 echo "readout after the outside-bounds press: $line"
 [ "$line" = "toolbelt:belt size=9 slots=2/9 contents=[0:minecraft:iron_pickaxe(1),2:minecraft:iron_shovel(1)]" ] \
     || fail "the outside press did not put exactly the shovel in slot 2 with slot 0 kept: $line"
-if [ "$SELFTEST" = 1 ]; then
-    [ "$held_now" = "minecraft:iron_shovel" ] \
-        || fail "SELFTEST: the outside press traded slot 2 (observed held: '$held_now'), the outside-bounds check is alive"
-fi
+# SELFTEST=1 no longer inverts here: the inversion moved to the
+# clipMouseToCircle leg below (after every prior leg, this one included).
 say "outside control: a hub-centre press is inert even with the key on"
 ctl select minecraft:iron_axe >/dev/null
 ctl wait 3
@@ -1590,6 +1599,80 @@ echo "readout after the hub-centre press: $line"
     || fail "the hub-centre press changed the belt: $line"
 echo "outside PASS: the default outside press cancels byte-identical, allowClickOutsideBounds=true trades slot 2 from outside the ring, and the hub centre stays inert"
 
+say "clipMouseToCircle: a beyond-radius point selects its sector with the key on"
+ctl quit >/dev/null 2>&1 || true
+sleep 2
+CLIENT_CFG=""
+for f in $(find "$SCRATCH" -name 'toolbelt-client.toml'); do CLIENT_CFG=$f; done
+[ -n "$CLIENT_CFG" ] || fail "no toolbelt-client.toml found for the clip leg"
+if grep -q '^clipMouseToCircle =' "$CLIENT_CFG"; then
+    sed -i 's/^clipMouseToCircle = .*/clipMouseToCircle = true/' "$CLIENT_CFG"
+else
+    echo 'clipMouseToCircle = true' >> "$CLIENT_CFG"
+fi
+sed -i 's/^allowClickOutsideBounds = .*/allowClickOutsideBounds = false/' "$CLIENT_CFG"
+grep -E '^(displayEmptySlots|releaseToSwap|allowClickOutsideBounds|clipMouseToCircle) =' "$CLIENT_CFG" || true
+rm -f "$SOCK"
+"$CTL" --socket "$SOCK" launch \
+    --game "$GAME" --world ToolBeltE2E --seed 20261109 --creative --offscreen --wait \
+    --game-dir "$SCRATCH/game" --resources "$RES"
+ctl wait-ready 180
+ctl command "execute in minecraft:the_end run tp @s 0.5 64 0.5" >/dev/null
+ctl wait 5
+ctl command "execute in minecraft:the_end run fill -8 63 -8 8 63 8 minecraft:stone" >/dev/null
+ctl command "execute in minecraft:the_end run fill -8 64 -8 8 72 8 minecraft:air" >/dev/null
+ctl wait 3
+select_belt
+before=$(info)
+echo "readout before the clip press: $before"
+[ "$before" = "toolbelt:belt size=9 slots=2/9 contents=[0:minecraft:iron_pickaxe(1),2:minecraft:iron_shovel(1)]" ] \
+    || fail "the belt after relaunch is not exactly pickaxe slot 0 + shovel slot 2: $before"
+ctl select minecraft:iron_axe >/dev/null
+ctl wait 3
+held_now=$(ctl inventory | jq -r '.held.item // empty')
+echo "held before the clip press: $held_now"
+[ "$held_now" = "minecraft:iron_axe" ] || fail "the axe is not held before the clip press: $held_now"
+ctl key r down >/dev/null || fail "ctl key r down (clip leg) was refused"
+ctl wait 15 >/dev/null
+screen_now=$(ctl state | jq -r '.screen // ""')
+echo "screen with the wheel open (clip leg): $screen_now"
+[ "$screen_now" = "mod" ] || fail "the radial wheel did not open for the clip leg (screen=$screen_now)"
+ui_rel=$(ctl ui)
+WHEEL_LABELS=$(jq -r '[.widgets[]? | .label // empty] | join(",")' <<<"$ui_rel")
+echo "  wheel widget labels (parsed, clip open): $WHEEL_LABELS"
+[ "$WHEEL_LABELS" = "0,2,+" ] || fail "the clip-leg wheel does not show exactly slots 0, 2 and insert (labels: $WHEEL_LABELS)"
+PT2=$(wheel_anchor "2" "$ui_rel")
+HUB_PT=$(hub_centre "$ui_rel")
+echo "  hub centre (parsed): $HUB_PT; slot-2 anchor (parsed): $PT2"
+[ -n "$PT2" ] && [ -n "$HUB_PT" ] || fail "could not parse hub/anchor for the clip press"
+OP_PT=$(outside_point "$HUB_PT" "$PT2")
+echo "  beyond-radius point (parsed geometry, distance 80 on slot 2's ray): $OP_PT"
+ctl scroll-at $OP_PT 0 >/dev/null
+ctl wait 10 >/dev/null
+ctl screenshot "$RADIAL_DIR/radial-clip-hover.png" >/dev/null 2>&1 || fail "the clip hover screenshot did not run"
+echo "  radial clip hover screenshot: $RADIAL_DIR/radial-clip-hover.png (expect the slot-2 tile highlighted from beyond the outer radius)"
+ctl click-at $OP_PT >/dev/null || fail "the clip beyond-radius press failed"
+ctl wait 8 >/dev/null
+ctl key r up >/dev/null 2>&1 || true
+ctl wait 5 >/dev/null
+screen_now=$(ctl state | jq -r '.screen // ""')
+echo "screen after the clip press: $screen_now"
+[ "$screen_now" = "playing" ] || fail "the wheel stayed open after the clip press (screen=$screen_now)"
+held_now=$(ctl inventory | jq -r '.held.item // empty')
+echo "held after the clip press: $held_now"
+[ "$held_now" = "minecraft:iron_shovel" ] \
+    || fail "the beyond-radius press with clipMouseToCircle did not trade the held axe for slot 2's shovel: $held_now"
+select_belt
+line=$(info)
+echo "readout after the clip press: $line"
+[ "$line" = "toolbelt:belt size=9 slots=2/9 contents=[0:minecraft:iron_pickaxe(1),2:minecraft:iron_axe(1)]" ] \
+    || fail "the clip press did not put exactly the axe in slot 2 with slot 0 kept: $line"
+if [ "$SELFTEST" = 1 ]; then
+    [ "$held_now" = "minecraft:iron_axe" ] \
+        || fail "SELFTEST: the beyond-radius press with clip traded slot 2 (observed held: '$held_now'), the clip check is alive"
+fi
+echo "clip PASS: clipMouseToCircle selects and trades slot 2 from beyond the outer radius (held and readout exact), where the off default left the same point unselected"
+
 if [ -n "$CONTROL_GAME" ]; then
     say "control: the same world on a game without the package"
     ctl quit >/dev/null 2>&1 || true
@@ -1611,4 +1694,4 @@ if [ -n "$CONTROL_GAME" ]; then
     echo "  without the package: /toolbelt answered nothing"
 fi
 
-echo "PASS: the belt stores tools, refuses stackables, overflow and container-bearing shulker boxes and bundles, shows them in its menu, gives one back on a click, takes an off-hand tool on a right-click by both click paths (right_click_block insert without opening the chest, use_item in the air), opens and refreshes its menu from a block click, sneak-extracts exactly through both paths, trades the held stack with belt slot 0 on the swap key in both directions while a plain stack swaps nothing, opens its radial wheel on the swap key and picks belt slot 1 from the screen (held becomes the axe, the pickaxe lands in slot 1 with slot 0 kept) while a plain stack picked from the screen swaps nothing and Escape cancels, keeps a tool in the belt when the inventory cannot take it, its belt and pouch recipes craft in a table, a belt with one red dye crafts the exact dyed_color 0xB02E26 tinted model while belt + stone crafts nothing, a pouch takes it from two to nine anvil slots at the jar's level costs, and its tooltip draws the Upgrades line over the size-9 belt (strictly larger box than a plain diamond's, verbatim wording read from the screenshots), and its server config defaults refuse stone while a rewritten whitelist admits it exactly with the flag off, the blacklist refusing its pickaxe and anvilUpgrading=off giving no anvil result across a relaunch, and its wheel shows occupied slots only (insert hidden with an empty hand or a full belt) while displayEmptySlots=true shows every slot, and with releaseToSwap on letting go of the open key trades the hovered slot (inert over the hub, extracting with an empty hand), and a press outside the ring cancels by default but trades its sector with allowClickOutsideBounds on"
+echo "PASS: the belt stores tools, refuses stackables, overflow and container-bearing shulker boxes and bundles, shows them in its menu, gives one back on a click, takes an off-hand tool on a right-click by both click paths (right_click_block insert without opening the chest, use_item in the air), opens and refreshes its menu from a block click, sneak-extracts exactly through both paths, trades the held stack with belt slot 0 on the swap key in both directions while a plain stack swaps nothing, opens its radial wheel on the swap key and picks belt slot 1 from the screen (held becomes the axe, the pickaxe lands in slot 1 with slot 0 kept) while a plain stack picked from the screen swaps nothing and Escape cancels, keeps a tool in the belt when the inventory cannot take it, its belt and pouch recipes craft in a table, a belt with one red dye crafts the exact dyed_color 0xB02E26 tinted model while belt + stone crafts nothing, a pouch takes it from two to nine anvil slots at the jar's level costs, and its tooltip draws the Upgrades line over the size-9 belt (strictly larger box than a plain diamond's, verbatim wording read from the screenshots), and its server config defaults refuse stone while a rewritten whitelist admits it exactly with the flag off, the blacklist refusing its pickaxe and anvilUpgrading=off giving no anvil result across a relaunch, and its wheel shows occupied slots only (insert hidden with an empty hand or a full belt) while displayEmptySlots=true shows every slot, and with releaseToSwap on letting go of the open key trades the hovered slot (inert over the hub, extracting with an empty hand), and a press outside the ring cancels by default but trades its sector with allowClickOutsideBounds on, and clipMouseToCircle selects and trades from beyond the ring likewise"

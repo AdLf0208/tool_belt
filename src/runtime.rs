@@ -513,6 +513,11 @@ pub struct ClientDisplay {
     /// `allowClickOutsideBounds` (`ConfigData.java:185-188`): a pointer
     /// beyond the outer radius still activates its sector.
     pub allow_click_outside_bounds: bool,
+    /// `clipMouseToCircle` (`ConfigData.java:183-186`): upstream also warps
+    /// the OS pointer back onto the ring; this pin exposes no pointer-write
+    /// surface, so the key carries upstream's selection OR only (the warp
+    /// half is `blocked(mod_screen_pointer_warp)` — see the 0.2.13 notes).
+    pub clip_mouse_to_circle: bool,
 }
 
 fn client_bool(text: &str, key: &str) -> bool {
@@ -537,6 +542,7 @@ pub fn parse_client_display(text: &str) -> ClientDisplay {
         display_empty_slots: client_bool(text, "displayEmptySlots"),
         release_to_swap: client_bool(text, "releaseToSwap"),
         allow_click_outside_bounds: client_bool(text, "allowClickOutsideBounds"),
+        clip_mouse_to_circle: client_bool(text, "clipMouseToCircle"),
     }
 }
 
@@ -552,9 +558,31 @@ pub fn format_client_display(display: &ClientDisplay) -> String {
          # sector. Requires a click otherwise (default).\n\
          releaseToSwap = {}\n\
          # Allow clicking outside the outer circle to activate the items.\n\
-         allowClickOutsideBounds = {}\n",
-        display.display_empty_slots, display.release_to_swap, display.allow_click_outside_bounds
+         allowClickOutsideBounds = {}\n\
+         # Keep the mouse inside the circle while this menu is open.\n\
+         clipMouseToCircle = {}\n",
+        display.display_empty_slots,
+        display.release_to_swap,
+        display.allow_click_outside_bounds,
+        display.clip_mouse_to_circle
     )
+}
+
+/// Upstream's clip warp target (`GenericRadialMenu.java:488-496`): a pointer
+/// beyond `radiusOut * 0.975` from `centre` is pulled back to that radius on
+/// the same ray; anywhere else it is left alone. The pin exposes no
+/// pointer-write surface to apply it with (see [`ClientDisplay`]); the
+/// geometry rule is pinned here for when one lands.
+pub fn clip_point(mouse: [f32; 2], centre: [f32; 2]) -> [f32; 2] {
+    let dx = mouse[0] - centre[0];
+    let dy = mouse[1] - centre[1];
+    let distance = (dx * dx + dy * dy).sqrt();
+    let limit = RADIAL_RADIUS_OUT * 0.975;
+    if distance <= limit || distance == 0.0 {
+        return mouse;
+    }
+    let scale = limit / distance;
+    [centre[0] + dx * scale, centre[1] + dy * scale]
 }
 
 /// What letting go of the open key does (`RadialMenuScreen.java:164-172`):
@@ -1272,12 +1300,12 @@ mod tests {
     fn the_client_config_carries_the_display_keys() {
         let default = parse_client_display("");
         assert!(!default.display_empty_slots && !default.release_to_swap);
-        assert!(!default.allow_click_outside_bounds);
+        assert!(!default.allow_click_outside_bounds && !default.clip_mouse_to_circle);
         let parsed = parse_client_display(
-            "# comment\ndisplayEmptySlots = true\nreleaseToSwap = true\nallowClickOutsideBounds = true\n",
+            "# comment\ndisplayEmptySlots = true\nreleaseToSwap = true\nallowClickOutsideBounds = true\nclipMouseToCircle = true\n",
         );
         assert!(parsed.display_empty_slots && parsed.release_to_swap);
-        assert!(parsed.allow_click_outside_bounds);
+        assert!(parsed.allow_click_outside_bounds && parsed.clip_mouse_to_circle);
         let malformed = parse_client_display(
             "displayEmptySlots = perhaps\nreleaseToSwap = 1\nallowClickOutsideBounds = yes\n",
         );
@@ -1291,6 +1319,7 @@ mod tests {
         assert!(formatted.contains("displayEmptySlots = true"));
         assert!(formatted.contains("releaseToSwap = true"));
         assert!(formatted.contains("allowClickOutsideBounds = true"));
+        assert!(formatted.contains("clipMouseToCircle = true"));
         assert_eq!(parse_client_display(&formatted), parsed);
     }
 
@@ -1326,6 +1355,27 @@ mod tests {
             "inside the hub never selects, at either setting"
         );
         assert_eq!(sector_at_with(at_dist(80.0), centre, 3, true), sector_at_with(at_dist(80.0), centre, 3, true));
+    }
+
+    #[test]
+    fn the_clip_warp_target_clamps_beyond_the_outer_radius() {
+        // Upstream warp target (GenericRadialMenu.java:488-496): beyond
+        // radiusOut * 0.975 the pointer is pulled back to that radius on
+        // the same ray; inside it is left alone. (Applying the warp needs
+        // a pointer-write surface this pin does not expose; the geometry
+        // rule itself is pinned here.)
+        let centre = [100.0, 100.0];
+        let clamped = clip_point([180.0, 100.0], centre);
+        let dx = clamped[0] - centre[0];
+        let dy = clamped[1] - centre[1];
+        let distance = (dx * dx + dy * dy).sqrt();
+        assert!(
+            (distance - RADIAL_RADIUS_OUT * 0.975).abs() < 0.01,
+            "clamped onto radiusOut * 0.975, got distance {distance}"
+        );
+        assert_eq!(clamped[1], 100.0, "same ray");
+        assert_eq!(clip_point([145.0, 100.0], centre), [145.0, 100.0], "inside untouched");
+        assert_eq!(clip_point(centre, centre), centre, "the hub itself is untouched");
     }
 
     #[test]

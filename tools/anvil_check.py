@@ -110,18 +110,29 @@ def main():
             # Under machine load a teleport can take well over a few ticks to
             # land (or not land at all before the next commands race past
             # it); re-issue until the player is actually beside the anvil.
+            landed = False
             for _tp in range(6):
                 wait(12)
                 pos = (run("state").get("player") or {}).get("position") or []
                 if len(pos) == 3 and abs(pos[0] - (float(x) - 0.5)) < 0.6 and abs(pos[2] - (float(z) + 0.5)) < 0.6 and abs(pos[1] - float(y)) < 1.6:
+                    landed = True
                     break
                 run("command", f"tp @s {float(x) - 0.5} {y} {float(z) + 0.5}")
+            if not landed:
+                last = (f"player at {pos}, never landed beside the anvil", menu())
+                print(f"fresh anvil attempt {attempt + 1} teleport never landed: {last}")
+                continue
             # An empty hotbar slot is selected: a belt in hand would open the belt
             # menu on the right click instead of the anvil.
             run("select", "5")
             wait(2)
-            # Face the block: `interact` raycasts, and the view direction is
-            # whatever earlier legs left behind (mouse-driven legs turn it).
+            # Face-arg interact clicks the west face directly (reachability
+            # only, no crosshair needed — probe-proven); the aim-settle loop
+            # below it is the fallback for when even that is refused.
+            opened = run("interact", x, y, z, "west")
+            wait(4)
+            if opened.get("screen") in ("container", "station") and menu().get("station") == "Anvil":
+                return
             # Aim until the crosshair actually rests on the anvil: turns are
             # eased over wall-clock seconds and can still be in flight (or
             # fighting an earlier leg's turn) long after a few ticks under
@@ -143,7 +154,7 @@ def main():
                 last = (f"looking-at {aimed}", menu())
                 print(f"fresh anvil attempt {attempt + 1} aim not settled: {last}")
                 continue
-            opened = run("interact", x, y, z)
+            opened = run("interact", x, y, z, "west")
             wait(4)
             if opened.get("screen") in ("container", "station") and menu().get("station") == "Anvil":
                 return

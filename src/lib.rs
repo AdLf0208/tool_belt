@@ -564,7 +564,7 @@ impl Hooks for Mod {
                                 event.screen.mouse,
                                 centre,
                                 radial.visible.len(),
-                                state.client.allow_click_outside_bounds,
+                                state.client.allow_click_outside_bounds || state.client.clip_mouse_to_circle,
                             )
                                 .and_then(|index| radial.visible.get(index).copied())
                         }
@@ -610,7 +610,7 @@ impl Hooks for Mod {
             event.screen.mouse,
             centre,
             radial.visible.len(),
-            state.client.allow_click_outside_bounds,
+            state.client.allow_click_outside_bounds || state.client.clip_mouse_to_circle,
         )
             .and_then(|sector| radial.visible.get(sector).copied())
         {
@@ -651,7 +651,7 @@ impl Hooks for Mod {
             event.screen.mouse,
             centre,
             sectors,
-            locked(&self.state).client.allow_click_outside_bounds,
+            locked(&self.state).client.allow_click_outside_bounds || locked(&self.state).client.clip_mouse_to_circle,
         );
         let mut state = locked(&self.state);
         let Some(radial) = state.radial.as_mut() else {
