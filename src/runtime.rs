@@ -432,8 +432,7 @@ pub fn sector_at_with(
     let dx = mouse[0] - centre[0];
     let dy = mouse[1] - centre[1];
     let distance = (dx * dx + dy * dy).sqrt();
-    if distance < RADIAL_RADIUS_IN
-        || (!allow_click_outside_bounds && distance >= RADIAL_RADIUS_OUT)
+    if distance < RADIAL_RADIUS_IN || (!allow_click_outside_bounds && distance >= RADIAL_RADIUS_OUT)
     {
         return None;
     }
@@ -651,10 +650,7 @@ pub enum ReleaseAction {
 }
 
 /// The release decision for one `hovered` sector under the setting.
-pub fn release_action(
-    release_to_swap: bool,
-    hovered: Option<VisibleSector>,
-) -> ReleaseAction {
+pub fn release_action(release_to_swap: bool, hovered: Option<VisibleSector>) -> ReleaseAction {
     if !release_to_swap {
         return ReleaseAction::TapSwap;
     }
@@ -1272,7 +1268,11 @@ mod tests {
         // takes the held stack; occupied slots are never touched.
         assert_eq!(insert_target(&[false, false]), Some(0));
         assert_eq!(insert_target(&[true, false, true]), Some(1));
-        assert_eq!(insert_target(&[true, true]), None, "a full belt inserts nowhere");
+        assert_eq!(
+            insert_target(&[true, true]),
+            None,
+            "a full belt inserts nowhere"
+        );
         assert_eq!(insert_target(&[]), None);
     }
 
@@ -1283,7 +1283,10 @@ mod tests {
         // first (next) or last (prev) occupied slot.
         let occupied = [true, false, true];
         assert_eq!(cycle_target(&occupied, None, CycleDirection::Next), Some(0));
-        assert_eq!(cycle_target(&occupied, None, CycleDirection::Previous), Some(2));
+        assert_eq!(
+            cycle_target(&occupied, None, CycleDirection::Previous),
+            Some(2)
+        );
         assert_eq!(
             cycle_target(&occupied, Some(0), CycleDirection::Next),
             Some(2),
@@ -1308,8 +1311,14 @@ mod tests {
             Some(2),
             "a current slot that emptied still cycles from its place"
         );
-        assert_eq!(cycle_target(&[true], Some(0), CycleDirection::Next), Some(0));
-        assert_eq!(cycle_target(&[false, false], None, CycleDirection::Next), None);
+        assert_eq!(
+            cycle_target(&[true], Some(0), CycleDirection::Next),
+            Some(0)
+        );
+        assert_eq!(
+            cycle_target(&[false, false], None, CycleDirection::Next),
+            None
+        );
         assert_eq!(cycle_target(&[], Some(0), CycleDirection::Previous), None);
     }
 
@@ -1383,9 +1392,15 @@ mod tests {
             }
             a
         };
-        assert!((first_angle - start).abs() < 1e-4, "first corner on the start edge: {first_angle} vs {start}");
+        assert!(
+            (first_angle - start).abs() < 1e-4,
+            "first corner on the start edge: {first_angle} vs {start}"
+        );
         let end = radial_angle(2.0 + 0.5, 3.0);
-        assert!((last_angle - end).abs() < 1e-4, "last corner on the end edge: {last_angle} vs {end}");
+        assert!(
+            (last_angle - end).abs() < 1e-4,
+            "last corner on the end edge: {last_angle} vs {end}"
+        );
         assert!((dist(quads[0][0]) - RADIAL_RADIUS_IN).abs() < 0.01);
         // Hovered expands the outer radius by upstream's 4px.
         let hovered = wedge_quads(2, 3, centre, true);
@@ -1394,8 +1409,14 @@ mod tests {
             .flatten()
             .map(|p| dist(*p))
             .fold(0.0f32, f32::max);
-        assert!((outer - (RADIAL_RADIUS_OUT + 4.0)).abs() < 0.01, "hover expands outer radius, got {outer}");
-        assert!(wedge_quads(0, 0, centre, false).is_empty(), "no sectors, no quads");
+        assert!(
+            (outer - (RADIAL_RADIUS_OUT + 4.0)).abs() < 0.01,
+            "hover expands outer radius, got {outer}"
+        );
+        assert!(
+            wedge_quads(0, 0, centre, false).is_empty(),
+            "no sectors, no quads"
+        );
     }
 
     #[test]
@@ -1403,7 +1424,10 @@ mod tests {
         let default = parse_client_display("");
         assert!(!default.display_empty_slots && !default.release_to_swap);
         assert!(!default.allow_click_outside_bounds && !default.clip_mouse_to_circle);
-        assert!(!default.minecraft_has_no_circles, "upstream default is pie arcs (false)");
+        assert!(
+            !default.minecraft_has_no_circles,
+            "upstream default is pie arcs (false)"
+        );
         let parsed = parse_client_display(
             "# comment\ndisplayEmptySlots = true\nreleaseToSwap = true\nallowClickOutsideBounds = true\nclipMouseToCircle = true\n",
         );
@@ -1458,7 +1482,10 @@ mod tests {
             None,
             "inside the hub never selects, at either setting"
         );
-        assert_eq!(sector_at_with(at_dist(80.0), centre, 3, true), sector_at_with(at_dist(80.0), centre, 3, true));
+        assert_eq!(
+            sector_at_with(at_dist(80.0), centre, 3, true),
+            sector_at_with(at_dist(80.0), centre, 3, true)
+        );
     }
 
     #[test]
@@ -1478,8 +1505,16 @@ mod tests {
             "clamped onto radiusOut * 0.975, got distance {distance}"
         );
         assert_eq!(clamped[1], 100.0, "same ray");
-        assert_eq!(clip_point([145.0, 100.0], centre), [145.0, 100.0], "inside untouched");
-        assert_eq!(clip_point(centre, centre), centre, "the hub itself is untouched");
+        assert_eq!(
+            clip_point([145.0, 100.0], centre),
+            [145.0, 100.0],
+            "inside untouched"
+        );
+        assert_eq!(
+            clip_point(centre, centre),
+            centre,
+            "the hub itself is untouched"
+        );
     }
 
     #[test]
@@ -1487,16 +1522,10 @@ mod tests {
         use VisibleSector::{Insert, Slot};
         // Default (false): letting go keeps this port's retained slot-0 tap
         // whatever is hovered (upstream closes inert; deviation stands).
-        assert_eq!(
-            release_action(false, Some(Slot(2))),
-            ReleaseAction::TapSwap
-        );
+        assert_eq!(release_action(false, Some(Slot(2))), ReleaseAction::TapSwap);
         assert_eq!(release_action(false, None), ReleaseAction::TapSwap);
         // On: the hovered sector trades; no sector closes inert.
-        assert_eq!(
-            release_action(true, Some(Slot(2))),
-            ReleaseAction::Pick(2)
-        );
+        assert_eq!(release_action(true, Some(Slot(2))), ReleaseAction::Pick(2));
         assert_eq!(release_action(true, Some(Insert)), ReleaseAction::Insert);
         assert_eq!(release_action(true, None), ReleaseAction::Close);
     }

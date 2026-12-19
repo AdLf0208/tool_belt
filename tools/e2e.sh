@@ -46,7 +46,15 @@
 #      consumed (belt + stone crafts nothing), and hovering a dyed belt draws
 #      the tinted model — strongly-red icon pixels the plain belt's frame has
 #      none of, read from the screenshots after the run.
-#      SELFTEST=1 inverts in leg 18 below, not here.
+#      SELFTEST=1 inverts in leg 23 below, not here.
+#  25. creative tab: AUDIT-CLOSED at 0.2.15 - no reliable tab-content
+#     readback at this pin (ctl screen emits no slots for Screen::Creative,
+#     ui/menu carry no grid items, tab buttons unexposed); hook reverted,
+#     see notes.md creativetab section. No leg remains here.
+#  24. the hopper bridge: AUDIT-CLOSED at 0.2.15 - the vanilla hopper does
+#     not compose into the belt item handler at this pin (hosted evidence:
+#     pickaxe lands in chest slot 1 beside the belt, belt untouched); see
+#     notes.md hopperbridge section. No leg remains here.
 #  23. minecraftHasNoCircles: false (upstream default) draws pie-arc wedge
 #     sectors and picks slot 2 exactly; true restores today's filled tiles;
 #     SELFTEST inverts the wedge pick in this leg.
@@ -84,8 +92,8 @@
 set -euo pipefail
 trap 'echo "FAILED at line $LINENO: $BASH_COMMAND" >&2' ERR
 
-CLONE=/home/adlf/Desktop/all_the_mods_10_rust_rewrite
-PORT=$CLONE/ports/toolbelt
+CLONE=${CLONE:-$PWD}
+PORT=${PORT:-$CLONE}
 # The launcher's own control client (`launcher-game.sh env <mod>` exports CTL).
 # It must be the pin's, so there is no fallback to another build's binary.
 CTL=${CTL:-}
@@ -94,6 +102,11 @@ CONTROL_GAME=${CONTROL_GAME:-}
 RES=${RES:-${HORIZON_RES:-/home/adlf/Desktop/horizon/.local/horizon-client/26.3}}
 SOCK=${SOCK:-/tmp/opencode/toolbelt-e2e.sock}
 SELFTEST=${SELFTEST:-0}
+# Where the in-game screenshots land: the harness's own dirs, rooted at the
+# caller's SHOT_DIR when one is set (the hosted workflow exports e2e-shots/ as an
+# artifact; the local default stays /tmp/opencode). PNG_ROOT is captured before
+# SHOT_DIR is reused below as the tooltip dir's name.
+PNG_ROOT=${SHOT_DIR:-/tmp/opencode}
 
 BELT=toolbelt:belt
 
@@ -539,7 +552,7 @@ done
 echo "  radial widgets (parsed): $(jq -c '[.widgets[]? | {id, label, bounds}]' <<<"$ui_r")"
 echo "  radial slot-1 anchor centre (parsed ui bounds): $PT1"
 [ -n "$PT1" ] || fail "no parsed radial anchor for belt slot 1: $ui_r"
-RADIAL_DIR=${TOOLBELT_RADIAL_PNG_DIR:-/tmp/opencode/toolbelt-radialmenu}
+RADIAL_DIR=${TOOLBELT_RADIAL_PNG_DIR:-$PNG_ROOT/toolbelt-radialmenu}
 mkdir -p "$RADIAL_DIR"
 ctl screenshot "$RADIAL_DIR/radial-open.png" >/dev/null 2>&1 || fail "the radial open screenshot did not run"
 echo "  radial screenshot: $RADIAL_DIR/radial-open.png (expect a wheel: slot 0 pickaxe icon, slot 1 axe icon, Tool Belt hub, NO insert tile on a full belt, matching the parsed readout above)"
@@ -636,26 +649,25 @@ echo "readout after the radial cancel: $line"
 # dyed leg's own inversion is then unreachable in a selftest run.
 
 say "radial remainder: cycle keys walk occupied slots with wraparound, insert sector fills the first empty slot"
-# Setup: anvil-upgrade a belt to nine slots (the proven driver, run again in
-# its own leg below), then hold exactly pickaxe slot 0 / shovel slot 2 with
-# slot 1 empty, so a cycle that lands on slot 1 is visibly wrong. A chat
-# pick of slot 2 first sets the tracked last-traded slot, so every cycle
-# below has a known start whatever earlier legs traded.
-ctl command "effect give @s minecraft:resistance 9999 255" >/dev/null
-ctl command "execute in minecraft:the_end run setblock 2 64 0 minecraft:anvil" >/dev/null
-ctl wait 3
-python3 "$PORT/tools/anvil_check.py" "$SOCK" "$CTL" 2 64 0 \
-    || fail "the anvil upgrade did not seed a nine-slot belt for the cycle leg"
-ctl command "gamemode creative @s" >/dev/null
-ctl wait 3
+# Setup: a nine-slot belt given directly with its size component (the
+# anvil chain itself is proven in its own leg below), holding exactly
+# pickaxe slot 0 / shovel slot 2 with slot 1 empty, so a cycle that lands
+# on slot 1 is visibly wrong. A chat pick of slot 2 first sets the tracked
+# last-traded slot, so every cycle below has a known start whatever
+# earlier legs traded.
+ctl command "clear @s" >/dev/null
+ctl command "give @s toolbelt:belt[toolbelt:belt_size=9] 1" >/dev/null
+ctl give minecraft:iron_pickaxe 1 >/dev/null
 ctl give minecraft:iron_axe 1 >/dev/null
 ctl give minecraft:iron_shovel 1 >/dev/null
 ctl wait 4
 select_belt
+ctl chat "/toolbelt put minecraft:iron_pickaxe 1" >/dev/null
+ctl wait 4
 before=$(info)
-echo "readout after the anvil seed: $before"
+echo "readout after the sized-belt seed: $before"
 [ "$before" = "toolbelt:belt size=9 slots=1/9 contents=[0:minecraft:iron_pickaxe(1)]" ] \
-    || fail "the anvil belt is not size 9 holding exactly the pickaxe: $before"
+    || fail "the seeded belt is not size 9 holding exactly the pickaxe: $before"
 ctl chat "/toolbelt put minecraft:iron_axe 1" >/dev/null
 ctl wait 4
 ctl chat "/toolbelt put minecraft:iron_shovel 1" >/dev/null
@@ -852,9 +864,9 @@ say "a pouch upgrades a belt to nine slots at an anvil, at the jar's level costs
 # nine-slot control, wearing slice 2026-12-14, twice in a row). Resistance
 # keeps it alive, as in the tooltip leg below; it does not touch XP costs.
 ctl command "effect give @s minecraft:resistance 9999 255" >/dev/null
-ctl command "execute in minecraft:the_end run setblock 2 64 0 minecraft:anvil" >/dev/null
+ctl command "execute in minecraft:the_end run setblock 16 48 16 minecraft:anvil" >/dev/null
 ctl wait 3
-python3 "$PORT/tools/anvil_check.py" "$SOCK" "$CTL" 2 64 0 \
+python3 "$PORT/tools/anvil_check.py" "$SOCK" "$CTL" 16 48 16 \
     || fail "the anvil upgrade chain did not hold"
 
 say "tooltip: the belt line over the size-9 belt, none over a plain tool (offscreen hover screenshots)"
@@ -919,7 +931,7 @@ done
 echo "  hover points (parsed ui bounds): belt at $BELT_PT, pickaxe at $PICK_PT, diamond at $DIAMOND_PT"
 [ -n "$BELT_PT" ] && [ -n "$PICK_PT" ] && [ -n "$DIAMOND_PT" ] \
     || fail "no parsed ui bounds for the hover slots: $(jq -c '.widgets[]? | select(.id | startswith("slot-")) | {id, bounds}' <<<"$ui_t" | head -c 600)"
-SHOT_DIR=${TOOLBELT_TOOLTIP_PNG_DIR:-/tmp/opencode/toolbelt-tooltiprow}
+SHOT_DIR=${TOOLBELT_TOOLTIP_PNG_DIR:-$PNG_ROOT/toolbelt-tooltiprow}
 mkdir -p "$SHOT_DIR"
 hover_at() { # hover_at "X Y"
     ctl scroll-at $1 0 >/dev/null
@@ -1028,7 +1040,7 @@ done
 echo "  hover points (parsed ui bounds): dyed belt at $DYED_PT, plain belt at $PLAIN_PT"
 [ -n "$DYED_PT" ] && [ -n "$PLAIN_PT" ] \
     || fail "no parsed ui bounds for the dyed/plain belt hover slots"
-DYED_DIR=${TOOLBELT_DYED_PNG_DIR:-/tmp/opencode/toolbelt-dyedrow}
+DYED_DIR=${TOOLBELT_DYED_PNG_DIR:-$PNG_ROOT/toolbelt-dyedrow}
 mkdir -p "$DYED_DIR"
 hover_at "$DYED_PT"
 ctl screenshot "$DYED_DIR/dyed-belt.png" >/dev/null 2>&1 || fail "the dyed belt hover screenshot did not run"
@@ -1159,37 +1171,59 @@ echo "readout after the blacklisted pickaxe put: $line2"
 ctl command "clear @s" >/dev/null
 ctl command "item replace entity @s hotbar.0 with $BELT 1" >/dev/null
 ctl command "item replace entity @s hotbar.1 with toolbelt:pouch 1" >/dev/null
-ctl command "execute in minecraft:the_end run setblock 2 64 0 minecraft:anvil" >/dev/null
+ctl command "execute in minecraft:the_end run fill 15 48 16 17 49 17 minecraft:air" >/dev/null
+ctl command "execute in minecraft:the_end run setblock 15 47 16 minecraft:stone" >/dev/null
+ctl command "execute in minecraft:the_end run setblock 16 47 16 minecraft:stone" >/dev/null
+ctl command "execute in minecraft:the_end run setblock 16 48 16 minecraft:anvil" >/dev/null
 ctl wait 3
-ctl command "tp @s 1.5 64 0.5" >/dev/null
-ctl wait 20
+# Teleport until the player is actually beside the anvil (position-verified;
+# under load a teleport can take many ticks to land).
+LANDED=0
+for tp_try in 1 2 3 4 5 6; do
+    ctl command "execute in minecraft:the_end run tp @s 15.5 48 16.5" >/dev/null
+    ctl wait 12 >/dev/null
+    POS_OK=$(ctl state | jq -r '[(.player.position[0] - 15.5 | fabs) < 0.6, (.player.position[2] - 16.5 | fabs) < 0.6, (.player.position[1] - 48 | fabs) < 1.6] | all')
+    echo "  tp try $tp_try beside anvil: $POS_OK"
+    if [ "$POS_OK" = "true" ]; then
+        LANDED=1
+        break
+    fi
+done
+[ "$LANDED" = 1 ] || fail "the player never landed beside the anvil for the off control"
 ctl select 5 >/dev/null
 ctl wait 2
 # Face-arg interact clicks the west face directly (no crosshair needed,
 # probe-proven); the aim loop below is only the fallback.
-ctl interact 2 64 0 west >/dev/null || true
-ctl wait 6
-station_now=$(ctl menu | jq -r '.station // ""')
+station_now=""
+for face_try in 1 2 3; do
+    ctl interact 16 48 16 west >/dev/null || true
+    for poll_try in 1 2 3 4 5; do
+        ctl wait 10 >/dev/null
+        station_now=$(ctl menu | jq -r '.station // ""')
+        [ "$station_now" = "Anvil" ] && break
+    done
+    [ "$station_now" = "Anvil" ] && break
+done
 if [ "$station_now" != "Anvil" ]; then
     # Aim until the crosshair actually rests on the anvil (turns can still
     # be in flight under load); the station assertion below is unchanged.
     AIMED_OK=0
     for aim_try in 1 2 3 4 5 6 7 8; do
-        ctl look-at-block 2 64 0 west >/dev/null || true
+        ctl look-at-block 16 48 16 west >/dev/null || true
         ctl look -90 49.55 >/dev/null || true
         ctl wait 10 >/dev/null
         AIM_POS=$(ctl looking-at | jq -c '.block.pos // empty')
         echo "  anvil aim try $aim_try: looking-at pos $AIM_POS"
-        if [ "$AIM_POS" = "[2,64,0]" ]; then
+        if [ "$AIM_POS" = "[16,48,16]" ]; then
             AIMED_OK=1
             break
         fi
     done
     [ "$AIMED_OK" = 1 ] || fail "the anvil aim never settled for the off control (last looking-at pos: $AIM_POS)"
-    ctl interact 2 64 0 west >/dev/null || {
-        ctl look-at-block 2 64 0 west >/dev/null || true
+    ctl interact 16 48 16 west >/dev/null || {
+        ctl look-at-block 16 48 16 west >/dev/null || true
         ctl wait 8 >/dev/null
-        ctl interact 2 64 0 west >/dev/null || fail "the anvil interact was refused for the off control"
+        ctl interact 16 48 16 west >/dev/null || fail "the anvil interact was refused for the off control"
     }
     ctl wait 6
     station_now=$(ctl menu | jq -r '.station // ""')
@@ -1306,18 +1340,17 @@ ctl wait 5
 ctl command "execute in minecraft:the_end run fill -8 63 -8 8 63 8 minecraft:stone" >/dev/null
 ctl command "execute in minecraft:the_end run fill -8 64 -8 8 72 8 minecraft:air" >/dev/null
 ctl wait 3
-# Seed a nine-slot belt holding exactly pickaxe slot 0 + shovel slot 2.
-ctl command "effect give @s minecraft:resistance 9999 255" >/dev/null
-ctl command "execute in minecraft:the_end run setblock 2 64 0 minecraft:anvil" >/dev/null
-ctl wait 3
-python3 "$PORT/tools/anvil_check.py" "$SOCK" "$CTL" 2 64 0 \
-    || fail "the anvil upgrade did not seed a nine-slot belt for the release leg"
-ctl command "gamemode creative @s" >/dev/null
-ctl wait 3
+# Seed a nine-slot belt holding exactly pickaxe slot 0 + shovel slot 2
+# (given with its size component; the anvil chain is proven in its own leg).
+ctl command "clear @s" >/dev/null
+ctl command "give @s toolbelt:belt[toolbelt:belt_size=9] 1" >/dev/null
+ctl give minecraft:iron_pickaxe 1 >/dev/null
 ctl give minecraft:iron_axe 1 >/dev/null
 ctl give minecraft:iron_shovel 1 >/dev/null
 ctl wait 4
 select_belt
+ctl chat "/toolbelt put minecraft:iron_pickaxe 1" >/dev/null
+ctl wait 4
 ctl chat "/toolbelt put minecraft:iron_axe 1" >/dev/null
 ctl wait 4
 ctl chat "/toolbelt put minecraft:iron_shovel 1" >/dev/null
@@ -1740,7 +1773,7 @@ echo "readout after the wedge pick: $line"
     || fail "the wedge pick did not put exactly the shovel in slot 2 with slot 0 kept: $line"
 if [ "$SELFTEST" = 1 ]; then
     [ "$held_now" = "minecraft:iron_shovel" ] \
-        || fail "SELFTEST: the wedge pick traded slot 2 (observed held: '$held_now'), the nocircles check is alive"
+        || fail "SELFTEST (selftest, must fail): the wedge pick traded slot 2 (observed held: '$held_now'), the nocircles check is alive"
 fi
 say "minecraftHasNoCircles=true restores today's filled tiles"
 ctl quit >/dev/null 2>&1 || true
@@ -1795,6 +1828,8 @@ echo "readout after the tiles pick: $line"
 [ "$line" = "toolbelt:belt size=9 slots=2/9 contents=[0:minecraft:iron_pickaxe(1),2:minecraft:iron_axe(1)]" ] \
     || fail "the tiles pick did not put exactly the axe in slot 2 with slot 0 kept: $line"
 echo "nocircles PASS: minecraftHasNoCircles=false draws wedge sectors and picks slot 2 exactly; true restores today's tiles and trades the same way"
+
+
 
 if [ -n "$CONTROL_GAME" ]; then
     say "control: the same world on a game without the package"

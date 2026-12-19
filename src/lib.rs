@@ -18,17 +18,15 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use mod_api::client::widgets::{Button, WidgetId, Widgets};
 use mod_api::{
     self, AnvilUpdateEvent, ClientHost, ClientTickPostEvent, Command, CommandArgumentValue,
-    Config as ModConfig, ConfigFile, ConfigKind, ConfigLoadingEvent, ConfigReloadingEvent,
-    CommandInvocation, CommandSource, Component, ComponentTypesEvent, ENTITY_ITEMS, Flow, Hand,
+    CommandInvocation, CommandSource, Component, ComponentTypesEvent, Config as ModConfig,
+    ConfigFile, ConfigKind, ConfigLoadingEvent, ConfigReloadingEvent, ENTITY_ITEMS, Flow, Hand,
     Hooks, HostSide, HostTransaction, InputKeyEvent, InteractionResult, ItemModelPropertyEvent,
     ItemPart, ItemPlace, ItemResource, ItemStack, KeyAction, KeyRegistration, MenuClickedEvent,
-    MenuClosedEvent,
-    MenuReplace, PlayerRef, RegisterCommandsEvent, RegisterConfigsEvent, Registrar,
-    RegistrationContext,
-    RightClickBlockEvent, RunModCommandEvent, ScreenClosingEvent, ScreenKeyReleasedPreEvent,
-    ScreenKeyPressedPreEvent, ScreenMouseButtonPressedPreEvent, ScreenRenderPostEvent,
-    ServerHost, ServerTickEvent,
-    ServerTickPhase, Tag, Text, TooltipEvent, UseItemEvent,
+    MenuClosedEvent, MenuReplace, PlayerRef, RegisterCommandsEvent, RegisterConfigsEvent,
+    Registrar, RegistrationContext, RightClickBlockEvent, RunModCommandEvent, ScreenClosingEvent,
+    ScreenKeyPressedPreEvent, ScreenKeyReleasedPreEvent, ScreenMouseButtonPressedPreEvent,
+    ScreenRenderPostEvent, ServerHost, ServerTickEvent, ServerTickPhase, Tag, Text, TooltipEvent,
+    UseItemEvent,
 };
 
 use crate::runtime::{
@@ -564,9 +562,10 @@ impl Hooks for Mod {
                                 event.screen.mouse,
                                 centre,
                                 radial.visible.len(),
-                                state.client.allow_click_outside_bounds || state.client.clip_mouse_to_circle,
+                                state.client.allow_click_outside_bounds
+                                    || state.client.clip_mouse_to_circle,
                             )
-                                .and_then(|index| radial.visible.get(index).copied())
+                            .and_then(|index| radial.visible.get(index).copied())
                         }
                     })
                 };
@@ -612,7 +611,7 @@ impl Hooks for Mod {
             radial.visible.len(),
             state.client.allow_click_outside_bounds || state.client.clip_mouse_to_circle,
         )
-            .and_then(|sector| radial.visible.get(sector).copied())
+        .and_then(|sector| radial.visible.get(sector).copied())
         {
             Some(VisibleSector::Insert) => state.radial_insert = true,
             Some(VisibleSector::Slot(slot)) => state.radial_pick = Some(slot),
@@ -652,7 +651,8 @@ impl Hooks for Mod {
             event.screen.mouse,
             centre,
             sectors,
-            locked(&self.state).client.allow_click_outside_bounds || locked(&self.state).client.clip_mouse_to_circle,
+            locked(&self.state).client.allow_click_outside_bounds
+                || locked(&self.state).client.clip_mouse_to_circle,
         );
         let mut state = locked(&self.state);
         let Some(radial) = state.radial.as_mut() else {
@@ -923,7 +923,7 @@ impl Hooks for Mod {
             ConfigKind::Client,
             &format_client_display(&ClientDisplay::default()),
         )
-            .file(CLIENT_CONFIG_FILE);
+        .file(CLIENT_CONFIG_FILE);
         event.configs.push(client);
     }
 
@@ -955,7 +955,9 @@ impl Hooks for Mod {
         event
             .commands
             .push(Command::op(&format!("{ROOT} pick <slot:integer>"), 0));
-        event.commands.push(Command::op(&format!("{ROOT} insert"), 0));
+        event
+            .commands
+            .push(Command::op(&format!("{ROOT} insert"), 0));
         event
             .commands
             .push(Command::op(&format!("{ROOT} cycle next"), 0));
@@ -1143,8 +1145,8 @@ fn clicked(
     }
     if sneaking(host, player) {
         extract_into_inventory(host, player, stack, None);
-    } else if let Some(offhand) = hand_item(host, player, Hand::Off)
-        .filter(|s| allowed(&*host, s, &policy_of(state)))
+    } else if let Some(offhand) =
+        hand_item(host, player, Hand::Off).filter(|s| allowed(&*host, s, &policy_of(state)))
     {
         // The belt keeps what it accepts and the off hand keeps the rest. Both
         // writes are the game's own equip writes, so the client is told as it is
@@ -2013,10 +2015,7 @@ fn swap_with_slot(
 /// The belt a swap-family action trades with: the one in the main inventory
 /// (not the main hand — the selected slot cannot be the other side), with its
 /// inventory index. `None` when the player carries no belt there.
-fn find_swap_belt(
-    host: &mut dyn ServerHost,
-    player: PlayerRef,
-) -> Option<(u32, ItemStack)> {
+fn find_swap_belt(host: &mut dyn ServerHost, player: PlayerRef) -> Option<(u32, ItemStack)> {
     let held_slot = held_slot(host, player);
     player
         .inventory_slots(&*host)
