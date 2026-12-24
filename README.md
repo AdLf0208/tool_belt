@@ -24,11 +24,14 @@ the native code that stores tools in it.
   pouch on the right grows by one slot, from two to nine, for the original's
   level costs (3, 5, 8, 12, 15, 20 and 30 levels), keeping everything the belt
   holds.
+- The belt and the pouch join the creative **tools** tab, and
+  `/toolbelt creativetabs` reads the creative catalog back: which tabs show the
+  belt, the tools tab's tail, and the search list's counts.
 
-Not ported yet: the full radial key menu (the swap key covers slot 0 only), wearing the belt
-(Curios or the mod's own slot), the sewing-kit upgrades, the dye tint and the
-server config (whitelist/blacklist), the custom menu background and the player
-layer renderer. `notes.md` has the full gap list.
+Not ported yet: wearing the belt (Curios or the mod's own slot), the
+sewing-kit upgrades, the hopper bridge, warping the pointer onto the wheel's
+ring, the custom menu background and the player layer renderer. `notes.md` has
+the full gap list.
 
 ## Build and check
 

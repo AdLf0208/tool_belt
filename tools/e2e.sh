@@ -46,7 +46,21 @@
 #      consumed (belt + stone crafts nothing), and hovering a dyed belt draws
 #      the tinted model — strongly-red icon pixels the plain belt's frame has
 #      none of, read from the screenshots after the run.
-#      SELFTEST=1 inverts in leg 18 below, not here.
+#      SELFTEST=1 inverts in leg 23 below, not here.
+#  25. creative tab (0.2.15, re-gated at c666da0): `/toolbelt creativetabs`
+#     reads `creative_tabs()`, `built_creative_tabs()`, `tabs_showing(belt)`
+#     and the search tab back and prints CT lines (horizon-ctl has no direct
+#     creative-catalog command). In the default shape the belt+pouch are
+#     appended to minecraft:tools_and_utilities after every default stack and
+#     join the search list; with `creativeTabProbe = lane` in the server
+#     config, across a relaunch, the hook keeps the belt append and adds
+#     InsertBefore (pouch), InsertAfter (nine-slot belt) and Remove (the tab's
+#     first default stack), each asserted by parsed index. `SELFTEST=creativetab`
+#     expects the tab absent and fails on the belt's presence.
+#  24. the hopper bridge: AUDIT-CLOSED at 0.2.15 - the vanilla hopper does
+#     not compose into the belt item handler at this pin (hosted evidence:
+#     pickaxe lands in chest slot 1 beside the belt, belt untouched); see
+#     notes.md hopperbridge section. No leg remains here.
 #  23. minecraftHasNoCircles: false (upstream default) draws pie-arc wedge
 #     sectors and picks slot 2 exactly; true restores today's filled tiles;
 #     SELFTEST inverts the wedge pick in this leg.
@@ -84,8 +98,8 @@
 set -euo pipefail
 trap 'echo "FAILED at line $LINENO: $BASH_COMMAND" >&2' ERR
 
-CLONE=/home/adlf/Desktop/all_the_mods_10_rust_rewrite
-PORT=$CLONE/ports/toolbelt
+CLONE=${CLONE:-$PWD}
+PORT=${PORT:-$CLONE}
 # The launcher's own control client (`launcher-game.sh env <mod>` exports CTL).
 # It must be the pin's, so there is no fallback to another build's binary.
 CTL=${CTL:-}
@@ -94,6 +108,11 @@ CONTROL_GAME=${CONTROL_GAME:-}
 RES=${RES:-${HORIZON_RES:-/home/adlf/Desktop/horizon/.local/horizon-client/26.3}}
 SOCK=${SOCK:-/tmp/opencode/toolbelt-e2e.sock}
 SELFTEST=${SELFTEST:-0}
+# Where the in-game screenshots land: the harness's own dirs, rooted at the
+# caller's SHOT_DIR when one is set (the hosted workflow exports e2e-shots/ as an
+# artifact; the local default stays /tmp/opencode). PNG_ROOT is captured before
+# SHOT_DIR is reused below as the tooltip dir's name.
+PNG_ROOT=${SHOT_DIR:-/tmp/opencode}
 
 BELT=toolbelt:belt
 
@@ -180,12 +199,12 @@ echo "readout: $line"
 echo "$line" | grep -q "size=2" || fail "a new belt is not size 2: $line"
 [ "$(belt_slots)" = 0 ] || fail "a new belt is not empty: $line"
 
-say "/toolbelt help lists its ten usages"
+say "/toolbelt help lists its eleven usages"
 ctl chat "/toolbelt help" >/dev/null
 ctl wait 4
 help_lines=$(ctl messages 12 | jq -r '.chat[]' | grep -c '^/toolbelt ' || true)
 echo "help lists: $help_lines usages"
-[ "$help_lines" = 10 ] || fail "/toolbelt help did not list ten usages (got $help_lines)"
+[ "$help_lines" = 11 ] || fail "/toolbelt help did not list eleven usages (got $help_lines)"
 
 say "put and take a tool"
 ctl chat "/toolbelt put minecraft:iron_pickaxe 1" >/dev/null
@@ -539,7 +558,7 @@ done
 echo "  radial widgets (parsed): $(jq -c '[.widgets[]? | {id, label, bounds}]' <<<"$ui_r")"
 echo "  radial slot-1 anchor centre (parsed ui bounds): $PT1"
 [ -n "$PT1" ] || fail "no parsed radial anchor for belt slot 1: $ui_r"
-RADIAL_DIR=${TOOLBELT_RADIAL_PNG_DIR:-/tmp/opencode/toolbelt-radialmenu}
+RADIAL_DIR=${TOOLBELT_RADIAL_PNG_DIR:-$PNG_ROOT/toolbelt-radialmenu}
 mkdir -p "$RADIAL_DIR"
 ctl screenshot "$RADIAL_DIR/radial-open.png" >/dev/null 2>&1 || fail "the radial open screenshot did not run"
 echo "  radial screenshot: $RADIAL_DIR/radial-open.png (expect a wheel: slot 0 pickaxe icon, slot 1 axe icon, Tool Belt hub, NO insert tile on a full belt, matching the parsed readout above)"
@@ -636,26 +655,25 @@ echo "readout after the radial cancel: $line"
 # dyed leg's own inversion is then unreachable in a selftest run.
 
 say "radial remainder: cycle keys walk occupied slots with wraparound, insert sector fills the first empty slot"
-# Setup: anvil-upgrade a belt to nine slots (the proven driver, run again in
-# its own leg below), then hold exactly pickaxe slot 0 / shovel slot 2 with
-# slot 1 empty, so a cycle that lands on slot 1 is visibly wrong. A chat
-# pick of slot 2 first sets the tracked last-traded slot, so every cycle
-# below has a known start whatever earlier legs traded.
-ctl command "effect give @s minecraft:resistance 9999 255" >/dev/null
-ctl command "execute in minecraft:the_end run setblock 2 64 0 minecraft:anvil" >/dev/null
-ctl wait 3
-python3 "$PORT/tools/anvil_check.py" "$SOCK" "$CTL" 2 64 0 \
-    || fail "the anvil upgrade did not seed a nine-slot belt for the cycle leg"
-ctl command "gamemode creative @s" >/dev/null
-ctl wait 3
+# Setup: a nine-slot belt given directly with its size component (the
+# anvil chain itself is proven in its own leg below), holding exactly
+# pickaxe slot 0 / shovel slot 2 with slot 1 empty, so a cycle that lands
+# on slot 1 is visibly wrong. A chat pick of slot 2 first sets the tracked
+# last-traded slot, so every cycle below has a known start whatever
+# earlier legs traded.
+ctl command "clear @s" >/dev/null
+ctl command "give @s toolbelt:belt[toolbelt:belt_size=9] 1" >/dev/null
+ctl give minecraft:iron_pickaxe 1 >/dev/null
 ctl give minecraft:iron_axe 1 >/dev/null
 ctl give minecraft:iron_shovel 1 >/dev/null
 ctl wait 4
 select_belt
+ctl chat "/toolbelt put minecraft:iron_pickaxe 1" >/dev/null
+ctl wait 4
 before=$(info)
-echo "readout after the anvil seed: $before"
+echo "readout after the sized-belt seed: $before"
 [ "$before" = "toolbelt:belt size=9 slots=1/9 contents=[0:minecraft:iron_pickaxe(1)]" ] \
-    || fail "the anvil belt is not size 9 holding exactly the pickaxe: $before"
+    || fail "the seeded belt is not size 9 holding exactly the pickaxe: $before"
 ctl chat "/toolbelt put minecraft:iron_axe 1" >/dev/null
 ctl wait 4
 ctl chat "/toolbelt put minecraft:iron_shovel 1" >/dev/null
@@ -852,9 +870,9 @@ say "a pouch upgrades a belt to nine slots at an anvil, at the jar's level costs
 # nine-slot control, wearing slice 2026-12-14, twice in a row). Resistance
 # keeps it alive, as in the tooltip leg below; it does not touch XP costs.
 ctl command "effect give @s minecraft:resistance 9999 255" >/dev/null
-ctl command "execute in minecraft:the_end run setblock 2 64 0 minecraft:anvil" >/dev/null
+ctl command "execute in minecraft:the_end run setblock 16 48 16 minecraft:anvil" >/dev/null
 ctl wait 3
-python3 "$PORT/tools/anvil_check.py" "$SOCK" "$CTL" 2 64 0 \
+python3 "$PORT/tools/anvil_check.py" "$SOCK" "$CTL" 16 48 16 \
     || fail "the anvil upgrade chain did not hold"
 
 say "tooltip: the belt line over the size-9 belt, none over a plain tool (offscreen hover screenshots)"
@@ -919,7 +937,7 @@ done
 echo "  hover points (parsed ui bounds): belt at $BELT_PT, pickaxe at $PICK_PT, diamond at $DIAMOND_PT"
 [ -n "$BELT_PT" ] && [ -n "$PICK_PT" ] && [ -n "$DIAMOND_PT" ] \
     || fail "no parsed ui bounds for the hover slots: $(jq -c '.widgets[]? | select(.id | startswith("slot-")) | {id, bounds}' <<<"$ui_t" | head -c 600)"
-SHOT_DIR=${TOOLBELT_TOOLTIP_PNG_DIR:-/tmp/opencode/toolbelt-tooltiprow}
+SHOT_DIR=${TOOLBELT_TOOLTIP_PNG_DIR:-$PNG_ROOT/toolbelt-tooltiprow}
 mkdir -p "$SHOT_DIR"
 hover_at() { # hover_at "X Y"
     ctl scroll-at $1 0 >/dev/null
@@ -1028,7 +1046,7 @@ done
 echo "  hover points (parsed ui bounds): dyed belt at $DYED_PT, plain belt at $PLAIN_PT"
 [ -n "$DYED_PT" ] && [ -n "$PLAIN_PT" ] \
     || fail "no parsed ui bounds for the dyed/plain belt hover slots"
-DYED_DIR=${TOOLBELT_DYED_PNG_DIR:-/tmp/opencode/toolbelt-dyedrow}
+DYED_DIR=${TOOLBELT_DYED_PNG_DIR:-$PNG_ROOT/toolbelt-dyedrow}
 mkdir -p "$DYED_DIR"
 hover_at "$DYED_PT"
 ctl screenshot "$DYED_DIR/dyed-belt.png" >/dev/null 2>&1 || fail "the dyed belt hover screenshot did not run"
@@ -1159,37 +1177,59 @@ echo "readout after the blacklisted pickaxe put: $line2"
 ctl command "clear @s" >/dev/null
 ctl command "item replace entity @s hotbar.0 with $BELT 1" >/dev/null
 ctl command "item replace entity @s hotbar.1 with toolbelt:pouch 1" >/dev/null
-ctl command "execute in minecraft:the_end run setblock 2 64 0 minecraft:anvil" >/dev/null
+ctl command "execute in minecraft:the_end run fill 15 48 16 17 49 17 minecraft:air" >/dev/null
+ctl command "execute in minecraft:the_end run setblock 15 47 16 minecraft:stone" >/dev/null
+ctl command "execute in minecraft:the_end run setblock 16 47 16 minecraft:stone" >/dev/null
+ctl command "execute in minecraft:the_end run setblock 16 48 16 minecraft:anvil" >/dev/null
 ctl wait 3
-ctl command "tp @s 1.5 64 0.5" >/dev/null
-ctl wait 20
+# Teleport until the player is actually beside the anvil (position-verified;
+# under load a teleport can take many ticks to land).
+LANDED=0
+for tp_try in 1 2 3 4 5 6; do
+    ctl command "execute in minecraft:the_end run tp @s 15.5 48 16.5" >/dev/null
+    ctl wait 12 >/dev/null
+    POS_OK=$(ctl state | jq -r '[(.player.position[0] - 15.5 | fabs) < 0.6, (.player.position[2] - 16.5 | fabs) < 0.6, (.player.position[1] - 48 | fabs) < 1.6] | all')
+    echo "  tp try $tp_try beside anvil: $POS_OK"
+    if [ "$POS_OK" = "true" ]; then
+        LANDED=1
+        break
+    fi
+done
+[ "$LANDED" = 1 ] || fail "the player never landed beside the anvil for the off control"
 ctl select 5 >/dev/null
 ctl wait 2
 # Face-arg interact clicks the west face directly (no crosshair needed,
 # probe-proven); the aim loop below is only the fallback.
-ctl interact 2 64 0 west >/dev/null || true
-ctl wait 6
-station_now=$(ctl menu | jq -r '.station // ""')
+station_now=""
+for face_try in 1 2 3; do
+    ctl interact 16 48 16 west >/dev/null || true
+    for poll_try in 1 2 3 4 5; do
+        ctl wait 10 >/dev/null
+        station_now=$(ctl menu | jq -r '.station // ""')
+        [ "$station_now" = "Anvil" ] && break
+    done
+    [ "$station_now" = "Anvil" ] && break
+done
 if [ "$station_now" != "Anvil" ]; then
     # Aim until the crosshair actually rests on the anvil (turns can still
     # be in flight under load); the station assertion below is unchanged.
     AIMED_OK=0
     for aim_try in 1 2 3 4 5 6 7 8; do
-        ctl look-at-block 2 64 0 west >/dev/null || true
+        ctl look-at-block 16 48 16 west >/dev/null || true
         ctl look -90 49.55 >/dev/null || true
         ctl wait 10 >/dev/null
         AIM_POS=$(ctl looking-at | jq -c '.block.pos // empty')
         echo "  anvil aim try $aim_try: looking-at pos $AIM_POS"
-        if [ "$AIM_POS" = "[2,64,0]" ]; then
+        if [ "$AIM_POS" = "[16,48,16]" ]; then
             AIMED_OK=1
             break
         fi
     done
     [ "$AIMED_OK" = 1 ] || fail "the anvil aim never settled for the off control (last looking-at pos: $AIM_POS)"
-    ctl interact 2 64 0 west >/dev/null || {
-        ctl look-at-block 2 64 0 west >/dev/null || true
+    ctl interact 16 48 16 west >/dev/null || {
+        ctl look-at-block 16 48 16 west >/dev/null || true
         ctl wait 8 >/dev/null
-        ctl interact 2 64 0 west >/dev/null || fail "the anvil interact was refused for the off control"
+        ctl interact 16 48 16 west >/dev/null || fail "the anvil interact was refused for the off control"
     }
     ctl wait 6
     station_now=$(ctl menu | jq -r '.station // ""')
@@ -1306,18 +1346,17 @@ ctl wait 5
 ctl command "execute in minecraft:the_end run fill -8 63 -8 8 63 8 minecraft:stone" >/dev/null
 ctl command "execute in minecraft:the_end run fill -8 64 -8 8 72 8 minecraft:air" >/dev/null
 ctl wait 3
-# Seed a nine-slot belt holding exactly pickaxe slot 0 + shovel slot 2.
-ctl command "effect give @s minecraft:resistance 9999 255" >/dev/null
-ctl command "execute in minecraft:the_end run setblock 2 64 0 minecraft:anvil" >/dev/null
-ctl wait 3
-python3 "$PORT/tools/anvil_check.py" "$SOCK" "$CTL" 2 64 0 \
-    || fail "the anvil upgrade did not seed a nine-slot belt for the release leg"
-ctl command "gamemode creative @s" >/dev/null
-ctl wait 3
+# Seed a nine-slot belt holding exactly pickaxe slot 0 + shovel slot 2
+# (given with its size component; the anvil chain is proven in its own leg).
+ctl command "clear @s" >/dev/null
+ctl command "give @s toolbelt:belt[toolbelt:belt_size=9] 1" >/dev/null
+ctl give minecraft:iron_pickaxe 1 >/dev/null
 ctl give minecraft:iron_axe 1 >/dev/null
 ctl give minecraft:iron_shovel 1 >/dev/null
 ctl wait 4
 select_belt
+ctl chat "/toolbelt put minecraft:iron_pickaxe 1" >/dev/null
+ctl wait 4
 ctl chat "/toolbelt put minecraft:iron_axe 1" >/dev/null
 ctl wait 4
 ctl chat "/toolbelt put minecraft:iron_shovel 1" >/dev/null
@@ -1740,7 +1779,7 @@ echo "readout after the wedge pick: $line"
     || fail "the wedge pick did not put exactly the shovel in slot 2 with slot 0 kept: $line"
 if [ "$SELFTEST" = 1 ]; then
     [ "$held_now" = "minecraft:iron_shovel" ] \
-        || fail "SELFTEST: the wedge pick traded slot 2 (observed held: '$held_now'), the nocircles check is alive"
+        || fail "SELFTEST (selftest, must fail): the wedge pick traded slot 2 (observed held: '$held_now'), the nocircles check is alive"
 fi
 say "minecraftHasNoCircles=true restores today's filled tiles"
 ctl quit >/dev/null 2>&1 || true
@@ -1795,6 +1834,110 @@ echo "readout after the tiles pick: $line"
 [ "$line" = "toolbelt:belt size=9 slots=2/9 contents=[0:minecraft:iron_pickaxe(1),2:minecraft:iron_axe(1)]" ] \
     || fail "the tiles pick did not put exactly the axe in slot 2 with slot 0 kept: $line"
 echo "nocircles PASS: minecraftHasNoCircles=false draws wedge sectors and picks slot 2 exactly; true restores today's tiles and trades the same way"
+
+say "creative tab: the belt joins its tab through the edit lane, and the probe's ordered edits land exactly"
+# horizon-ctl has no direct creative-catalog command: the port's
+# /toolbelt creativetabs reads creative_tabs(), built_creative_tabs(),
+# tabs_showing(belt) and the search tab back and prints CT lines.
+creative_tab_readback() {
+    ctl chat "/toolbelt creativetabs" >/dev/null
+    ctl wait 4 >/dev/null
+    ctl messages 24 | jq -r '.chat[]' | grep '^CT ' || true
+}
+ct_line() { printf '%s\n' "$CT_OUT" | grep -m1 "^CT $1" || true; }
+ct_value() { ct_line "$1" | sed "s/^CT $1//"; }
+ct_entry() { printf '%s' "$1" | tr ',' '\n' | tail -n "$2" | head -n 1; }
+ct_index() { printf '%s' "${1%%:*}"; }
+ct_code() { printf '%s' "${1#*:}"; }
+assert_search() {
+    local search_line search_belt search_pouch
+    search_line=$(ct_line "search ")
+    echo "  search: $search_line"
+    search_belt=$(printf '%s' "$search_line" | sed -n 's/.* belt=\([0-9]*\).*/\1/p')
+    search_pouch=$(printf '%s' "$search_line" | sed -n 's/.* pouch=\([0-9]*\).*/\1/p')
+    [ "${search_belt:-0}" -ge 1 ] || fail "the search list does not include the belt: $search_line"
+    [ "${search_pouch:-0}" -ge 1 ] || fail "the search list does not include the pouch: $search_line"
+}
+CT_OUT=$(creative_tab_readback)
+echo "$CT_OUT"
+tabs_line=$(ct_line "tabs=")
+echo "$tabs_line" | grep -q ' built=yes' || fail "the built creative catalog is not available: '$tabs_line'"
+default_belt=$(ct_value "default-belt=")
+built_belt=$(ct_value "built-belt=")
+echo "  belt tabs: default '$default_belt' built '$built_belt'"
+# The vanilla search tab is registry-wide, so the belt is in it by default:
+# the category tab is the membership the hook owns.
+printf '%s' "$default_belt" | grep -q 'minecraft:tools_and_utilities' \
+    && fail "the belt is already in minecraft:tools_and_utilities by default (it must come from the hook): $default_belt"
+for belt_tab_list in "$default_belt" "$built_belt"; do
+    printf '%s' "$belt_tab_list" | tr ',' '\n' | grep -v -E '^(minecraft:search|minecraft:tools_and_utilities)$' | grep -q . \
+        && fail "the belt shows in an unexpected tab: $belt_tab_list"
+done
+printf '%s' "$built_belt" | grep -q 'minecraft:tools_and_utilities' \
+    || fail "the built catalog does not show the belt in minecraft:tools_and_utilities: $built_belt"
+tail_default=$(ct_value "tail-default=")
+tail_built=$(ct_value "tail-built=")
+echo "  tools tab tail: default '$tail_default' built '$tail_built'"
+printf '%s' "$tail_default" | grep -q 'toolbelt:belt' && fail "the default tools tab already holds the belt: $tail_default"
+last_entry=$(ct_entry "$tail_built" 1)
+prev_entry=$(ct_entry "$tail_built" 2)
+[ "$(ct_code "$prev_entry")" = toolbelt:belt ] || fail "the built tools tab's second-to-last entry is not the belt: $tail_built"
+[ "$(ct_code "$last_entry")" = toolbelt:pouch ] || fail "the built tools tab's last entry is not the pouch: $tail_built"
+[ "$(ct_index "$last_entry")" = "$(( $(ct_index "$prev_entry") + 1 ))" ] || fail "the appended belt and pouch are not adjacent: $tail_built"
+removed_line=$(ct_line "removed=")
+echo "  removed probe: $removed_line"
+printf '%s' "$removed_line" | grep -q ' default=1 built=1' || fail "the default shape removed a stack from its tab: $removed_line"
+assert_search
+if [ "$SELFTEST" = creativetab ]; then
+    if printf '%s' "$built_belt" | grep -q 'minecraft:tools_and_utilities'; then
+        fail "SELFTEST (selftest: must fail): the belt is shown in minecraft:tools_and_utilities (observed '$built_belt'), the creative-tab check is alive"
+    fi
+fi
+echo "creative tab PASS: the default catalog holds no belt, the built catalog holds it in minecraft:tools_and_utilities (and the search list) appended after every default stack with the pouch adjacent, nothing removed, and the search list carries both items"
+
+say "creative tab probe: lane edits (insert before/after, remove) across a relaunch"
+CFG_FILE=""
+for f in $(find "$SCRATCH" -name 'toolbelt-server.toml'); do CFG_FILE=$f; done
+[ -n "$CFG_FILE" ] || fail "no toolbelt-server.toml found for the creative probe"
+sed -i 's/^creativeTabProbe = .*/creativeTabProbe = lane/' "$CFG_FILE"
+grep -E '^creativeTabProbe =' "$CFG_FILE" || true
+ctl quit >/dev/null 2>&1 || true
+sleep 2
+rm -f "$SOCK"
+"$CTL" --socket "$SOCK" launch \
+    --game "$GAME" --world ToolBeltE2E --seed 20261109 --creative --offscreen --wait \
+    --game-dir "$SCRATCH/game" --resources "$RES"
+ctl wait-ready 180
+ctl command "execute in minecraft:the_end run tp @s 0.5 64 0.5" >/dev/null
+ctl wait 5
+ctl command "execute in minecraft:the_end run fill -8 63 -8 8 63 8 minecraft:stone" >/dev/null
+ctl command "execute in minecraft:the_end run fill -8 64 -8 8 72 8 minecraft:air" >/dev/null
+ctl wait 3
+CT_OUT=$(creative_tab_readback)
+echo "$CT_OUT"
+tabs_line=$(ct_line "tabs=")
+echo "$tabs_line" | grep -q ' built=yes' || fail "the built creative catalog is not available after the probe relaunch: '$tabs_line'"
+printf '%s' "$(ct_value "default-belt=")" | grep -q 'minecraft:tools_and_utilities' \
+    && fail "the lane probe changed the default catalog: $(ct_value "default-belt=")"
+tail_built=$(ct_value "tail-built=")
+echo "  tools tab tail (lane): '$tail_built'"
+lane_last=$(ct_entry "$tail_built" 1)
+lane_mid=$(ct_entry "$tail_built" 2)
+lane_first=$(ct_entry "$tail_built" 3)
+[ "$(ct_code "$lane_first")" = toolbelt:pouch ] || fail "InsertBefore did not put the pouch before the belt: $tail_built"
+[ "$(ct_code "$lane_mid")" = toolbelt:belt ] || fail "the belt is not the middle lane entry: $tail_built"
+[ "$(ct_code "$lane_last")" = toolbelt:belt/9 ] || fail "InsertAfter did not put the nine-slot belt after the belt: $tail_built"
+[ "$(ct_index "$lane_mid")" = "$(( $(ct_index "$lane_first") + 1 ))" ] || fail "the pouch is not directly before the belt: $tail_built"
+[ "$(ct_index "$lane_last")" = "$(( $(ct_index "$lane_mid") + 1 ))" ] || fail "the nine-slot belt is not directly after the belt: $tail_built"
+removed_line=$(ct_line "removed=")
+echo "  removed probe: $removed_line"
+printf '%s' "$removed_line" | grep -q ' default=1 built=0' || fail "Remove did not take the tab's first default stack: $removed_line"
+assert_search
+sed -i 's/^creativeTabProbe = .*/creativeTabProbe = default/' "$CFG_FILE"
+grep -E '^creativeTabProbe =' "$CFG_FILE" || true
+echo "creative tab probe PASS: with creativeTabProbe=lane the hook's InsertBefore (pouch), InsertAfter (nine-slot belt) and Remove (the tab's first default stack) each changed the parsed catalog exactly, and the search list still carries both items"
+
+
 
 if [ -n "$CONTROL_GAME" ]; then
     say "control: the same world on a game without the package"

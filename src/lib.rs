@@ -18,29 +18,27 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use mod_api::client::widgets::{Button, WidgetId, Widgets};
 use mod_api::{
     self, AnvilUpdateEvent, ClientHost, ClientTickPostEvent, Command, CommandArgumentValue,
-    Config as ModConfig, ConfigFile, ConfigKind, ConfigLoadingEvent, ConfigReloadingEvent,
-    CommandInvocation, CommandSource, Component, ComponentTypesEvent, ENTITY_ITEMS, Flow, Hand,
-    Hooks, HostSide, HostTransaction, InputKeyEvent, InteractionResult, ItemModelPropertyEvent,
-    ItemPart, ItemPlace, ItemResource, ItemStack, KeyAction, KeyRegistration, MenuClickedEvent,
-    MenuClosedEvent,
-    MenuReplace, PlayerRef, RegisterCommandsEvent, RegisterConfigsEvent, Registrar,
-    RegistrationContext,
-    RightClickBlockEvent, RunModCommandEvent, ScreenClosingEvent, ScreenKeyReleasedPreEvent,
-    ScreenKeyPressedPreEvent, ScreenMouseButtonPressedPreEvent, ScreenRenderPostEvent,
-    ServerHost, ServerTickEvent,
-    ServerTickPhase, Tag, Text, TooltipEvent, UseItemEvent,
+    CommandInvocation, CommandSource, Component, ComponentTypesEvent, Config as ModConfig,
+    ConfigFile, ConfigKind, ConfigLoadingEvent, ConfigReloadingEvent, CreativeTabEdit,
+    ENTITY_ITEMS, EditCreativeModeTabContentsEvent, Flow, Hand, Hooks, HostSide, HostTransaction,
+    InputKeyEvent, InteractionResult, ItemModelPropertyEvent, ItemPart, ItemPlace, ItemResource,
+    ItemStack, KeyAction, KeyRegistration, MenuClickedEvent, MenuClosedEvent, MenuReplace,
+    PlayerRef, RegisterCommandsEvent, RegisterConfigsEvent, Registrar, RegistrationContext,
+    RightClickBlockEvent, RunModCommandEvent, ScreenClosingEvent, ScreenKeyPressedPreEvent,
+    ScreenKeyReleasedPreEvent, ScreenMouseButtonPressedPreEvent, ScreenRenderPostEvent, ServerHost,
+    ServerTickEvent, ServerTickPhase, Tag, Text, TooltipEvent, UseItemEvent,
 };
 
 use crate::runtime::{
     BELT_ITEM, BUNDLE_ITEM, BeltStack, CYCLE_LEFT_KEY_DEFAULT, CYCLE_LEFT_KEY_ID,
     CYCLE_NEXT_COMMAND, CYCLE_PREV_COMMAND, CYCLE_RIGHT_KEY_DEFAULT, CYCLE_RIGHT_KEY_ID,
-    ClientDisplay, CycleDirection, DEFAULT_SIZE, DYED_COLOR_COMPONENT, HAS_CUSTOM_COLOR_PROPERTY,
-    INSERT_COMMAND, Insertion, POUCH_ITEM, Policy, ReleaseAction, SWAP_COMMAND, SWAP_KEY_DEFAULT,
-    SWAP_KEY_ID, ServerConfig, SwapDecision, TOOLTIP_KEY, VisibleSector, allows, clamp_size,
-    cycle_target, dyed_look, find_insertion, format_client_display, format_config, insert_target,
-    is_upgrade_material, parse_client_display, parse_config, pick_command, pick_decision_with,
-    release_action, sector_at_with, sector_center, slot_count, tooltip_args, upgrade_cost,
-    upgraded_size, visible_sectors, wedge_quads,
+    ClientDisplay, CreativeTabProbe, CycleDirection, DEFAULT_SIZE, DYED_COLOR_COMPONENT,
+    HAS_CUSTOM_COLOR_PROPERTY, INSERT_COMMAND, Insertion, POUCH_ITEM, Policy, ReleaseAction,
+    SWAP_COMMAND, SWAP_KEY_DEFAULT, SWAP_KEY_ID, ServerConfig, SwapDecision, TOOLTIP_KEY,
+    VisibleSector, allows, clamp_size, cycle_target, dyed_look, find_insertion,
+    format_client_display, format_config, insert_target, is_upgrade_material, parse_client_display,
+    parse_config, pick_command, pick_decision_with, release_action, sector_at_with, sector_center,
+    slot_count, tail_of, tooltip_args, upgrade_cost, upgraded_size, visible_sectors, wedge_quads,
 };
 
 /// The two custom component ids, registered before content loads.
@@ -71,6 +69,12 @@ const OFF_HAND_ITEM: usize = 40;
 /// the line names none.
 const ROOT: &str = "toolbelt";
 
+/// The vanilla tab upstream adds its two items to (`ToolBelt.java:145-152`).
+const TOOLS_AND_UTILITIES_TAB: &str = "minecraft:tools_and_utilities";
+
+/// The creative catalog's search tab, whose display list is the search list.
+const SEARCH_TAB: &str = "minecraft:search";
+
 /// The server settings file (`config/toolbelt-server.toml`, upstream's
 /// `ModConfig.Type.SERVER` name for this mod id).
 const CONFIG_FILE: &str = "toolbelt-server.toml";
@@ -80,7 +84,7 @@ const CONFIG_FILE: &str = "toolbelt-server.toml";
 const CLIENT_CONFIG_FILE: &str = "toolbelt-client.toml";
 const TAKE_DEFAULT: u32 = 64;
 
-const HELP: [&str; 10] = [
+const HELP: [&str; 11] = [
     "/toolbelt put <item> <count>   insert from your inventory",
     "/toolbelt take <slot> <count>  move a belt slot to your inventory",
     "/toolbelt info                 size and contents of the held belt",
@@ -90,6 +94,7 @@ const HELP: [&str; 10] = [
     "/toolbelt insert               put the held stack in the first empty belt slot",
     "/toolbelt cycle next           swap the held stack with the next occupied belt slot",
     "/toolbelt cycle prev           swap the held stack with the previous occupied belt slot",
+    "/toolbelt creativetabs         creative tab order and search counts",
     "/toolbelt help                 this text",
 ];
 
@@ -564,9 +569,10 @@ impl Hooks for Mod {
                                 event.screen.mouse,
                                 centre,
                                 radial.visible.len(),
-                                state.client.allow_click_outside_bounds || state.client.clip_mouse_to_circle,
+                                state.client.allow_click_outside_bounds
+                                    || state.client.clip_mouse_to_circle,
                             )
-                                .and_then(|index| radial.visible.get(index).copied())
+                            .and_then(|index| radial.visible.get(index).copied())
                         }
                     })
                 };
@@ -612,7 +618,7 @@ impl Hooks for Mod {
             radial.visible.len(),
             state.client.allow_click_outside_bounds || state.client.clip_mouse_to_circle,
         )
-            .and_then(|sector| radial.visible.get(sector).copied())
+        .and_then(|sector| radial.visible.get(sector).copied())
         {
             Some(VisibleSector::Insert) => state.radial_insert = true,
             Some(VisibleSector::Slot(slot)) => state.radial_pick = Some(slot),
@@ -652,7 +658,8 @@ impl Hooks for Mod {
             event.screen.mouse,
             centre,
             sectors,
-            locked(&self.state).client.allow_click_outside_bounds || locked(&self.state).client.clip_mouse_to_circle,
+            locked(&self.state).client.allow_click_outside_bounds
+                || locked(&self.state).client.clip_mouse_to_circle,
         );
         let mut state = locked(&self.state);
         let Some(radial) = state.radial.as_mut() else {
@@ -825,6 +832,55 @@ impl Hooks for Mod {
         }
     }
 
+    /// Upstream's `BuildCreativeModeTabContentsEvent` listener
+    /// (`ToolBelt.java:145-152`) on the richer edit lane: the belt and the
+    /// pouch go into the tools tab. The `Lane` probe (client config, off by
+    /// default) keeps the belt append and adds one ordered edit of each other
+    /// kind around it, and removes the tab's first default stack, so the
+    /// in-game readback can prove every kind against the default catalog.
+    fn edit_creative_mode_tab_contents(
+        &self,
+        host: &dyn mod_api::Host,
+        event: &mut EditCreativeModeTabContentsEvent<'_>,
+    ) {
+        let tab = event.tab.to_string();
+        if tab != TOOLS_AND_UTILITIES_TAB {
+            return;
+        }
+        let Some(belt) = item_of(host, BELT_ITEM) else {
+            return;
+        };
+        event.edits.push(CreativeTabEdit::Append {
+            stack: belt.clone(),
+        });
+        let probe = { locked(&self.state).config.creative_tab_probe };
+        match probe {
+            CreativeTabProbe::Default => {
+                if let Some(pouch) = item_of(host, POUCH_ITEM) {
+                    event.edits.push(CreativeTabEdit::Append { stack: pouch });
+                }
+            }
+            CreativeTabProbe::Lane => {
+                if let Some(pouch) = item_of(host, POUCH_ITEM) {
+                    event.edits.push(CreativeTabEdit::InsertBefore {
+                        anchor: belt.clone(),
+                        stack: pouch,
+                    });
+                }
+                let mut upgraded = belt.clone();
+                if upgraded.set(&SizeComponent, 9).is_ok() {
+                    event.edits.push(CreativeTabEdit::InsertAfter {
+                        anchor: belt,
+                        stack: upgraded,
+                    });
+                }
+                if let Some(first) = first_tab_stack(host) {
+                    event.edits.push(CreativeTabEdit::Remove { stack: first });
+                }
+            }
+        }
+    }
+
     /// At the end of a running server tick: open the belt menus clicks queued (a
     /// menu cannot be opened inside a use hook) and refresh the open ones from
     /// their belt item.
@@ -923,7 +979,7 @@ impl Hooks for Mod {
             ConfigKind::Client,
             &format_client_display(&ClientDisplay::default()),
         )
-            .file(CLIENT_CONFIG_FILE);
+        .file(CLIENT_CONFIG_FILE);
         event.configs.push(client);
     }
 
@@ -943,6 +999,7 @@ impl Hooks for Mod {
             format!("{ROOT} take <slot:integer> [count:integer]"),
             format!("{ROOT} info"),
             format!("{ROOT} menu"),
+            format!("{ROOT} creativetabs"),
             format!("{ROOT} help"),
         ] {
             event.commands.push(Command::op(&usage, 2));
@@ -955,7 +1012,9 @@ impl Hooks for Mod {
         event
             .commands
             .push(Command::op(&format!("{ROOT} pick <slot:integer>"), 0));
-        event.commands.push(Command::op(&format!("{ROOT} insert"), 0));
+        event
+            .commands
+            .push(Command::op(&format!("{ROOT} insert"), 0));
         event
             .commands
             .push(Command::op(&format!("{ROOT} cycle next"), 0));
@@ -1001,6 +1060,7 @@ impl Hooks for Mod {
             Action::Cycle { direction } => {
                 vec![cycle_held(host, player, &self.state, direction)]
             }
+            Action::CreativeTabs => creative_readback(&*host),
         };
         for line in lines {
             let _ = player.tell(host, Text::literal(line));
@@ -1143,8 +1203,8 @@ fn clicked(
     }
     if sneaking(host, player) {
         extract_into_inventory(host, player, stack, None);
-    } else if let Some(offhand) = hand_item(host, player, Hand::Off)
-        .filter(|s| allowed(&*host, s, &policy_of(state)))
+    } else if let Some(offhand) =
+        hand_item(host, player, Hand::Off).filter(|s| allowed(&*host, s, &policy_of(state)))
     {
         // The belt keeps what it accepts and the off hand keeps the rest. Both
         // writes are the game's own equip writes, so the client is told as it is
@@ -1714,6 +1774,7 @@ enum Action {
     Pick { slot: usize },
     Insert,
     Cycle { direction: CycleDirection },
+    CreativeTabs,
 }
 
 /// The item argument of a `/toolbelt` usage, from the dispatcher's parsed value.
@@ -1750,6 +1811,7 @@ fn action_of(invocation: &CommandInvocation, host: &dyn mod_api::Host) -> Option
             Some(Action::Pick { slot })
         }
         Some("insert") => Some(Action::Insert),
+        Some("creativetabs") => Some(Action::CreativeTabs),
         Some("cycle") => {
             let direction = match invocation.literals.get(2).map(String::as_str) {
                 Some("next") => CycleDirection::Next,
@@ -1825,6 +1887,129 @@ fn info_line(host: &mut dyn ServerHost, player: PlayerRef) -> String {
         "toolbelt:belt size={size} slots={used}/{} contents=[{contents}]",
         slot_count(size)
     )
+}
+
+/// A catalog stack as the creative readback prints it: its item id, with the
+/// belt's slot count appended when the stack carries a `belt_size` component
+/// (so the plain belt and the probe's nine-slot variant read apart).
+fn stack_code(host: &dyn mod_api::Host, stack: &ItemStack) -> String {
+    let id = stack.item().id(host);
+    match stack.get(&SizeComponent) {
+        Some(size) => format!("{id}/{size}"),
+        None => id,
+    }
+}
+
+/// The stack of a registered item by id, or `None` when this world does not
+/// have it.
+fn item_of(host: &dyn mod_api::Host, id: &str) -> Option<ItemStack> {
+    let id = mod_api::Identifier::parse(id).ok()?;
+    Some(ItemStack::of(host.item_key(&id)?))
+}
+
+/// The first stack of the tools tab's default catalog: the probe's `Remove`
+/// target, read before any edit runs.
+fn first_tab_stack(host: &dyn mod_api::Host) -> Option<ItemStack> {
+    let id = mod_api::Identifier::parse(TOOLS_AND_UTILITIES_TAB).ok()?;
+    host.creative_tabs()
+        .ok()?
+        .tab(&id)?
+        .display_items
+        .first()
+        .cloned()
+}
+
+/// `/toolbelt creativetabs`: one `CT ` chat line per fact, so the e2e can
+/// assert the default and built catalogs, the tools tab's tail in each, the
+/// probe's removed stack, and the search list's counts by parsed value.
+/// `horizon-ctl` has no direct creative-catalog command; the search list is
+/// read from the built catalog's own `minecraft:search` tab, the server-side
+/// form of `ItemsClientHost::creative_search_items`.
+fn creative_readback(host: &dyn mod_api::Host) -> Vec<String> {
+    let mut lines = Vec::new();
+    let default = host.creative_tabs().ok();
+    let built = host.built_creative_tabs().ok();
+    let tabs = default.as_ref().map_or(0, |tabs| tabs.tabs.len());
+    lines.push(format!(
+        "CT tabs={tabs} built={}",
+        if built.is_some() { "yes" } else { "no" }
+    ));
+    let belt = item_of(host, BELT_ITEM);
+    let belt_tabs = |tabs: &mod_api::CreativeModeTabs| match &belt {
+        Some(belt) => {
+            let ids: Vec<String> = tabs
+                .tabs_showing(belt)
+                .map(|tab| tab.id.to_string())
+                .collect();
+            if ids.is_empty() {
+                "none".to_owned()
+            } else {
+                ids.join(",")
+            }
+        }
+        None => "unknown-item".to_owned(),
+    };
+    if let Some(tabs) = &default {
+        lines.push(format!("CT default-belt={}", belt_tabs(tabs)));
+    }
+    if let Some(tabs) = &built {
+        lines.push(format!("CT built-belt={}", belt_tabs(tabs)));
+    }
+    if let (Some(default), Some(built), Ok(tab_id)) = (
+        &default,
+        &built,
+        mod_api::Identifier::parse(TOOLS_AND_UTILITIES_TAB),
+    ) {
+        let codes = |tabs: &mod_api::CreativeModeTabs| -> Vec<String> {
+            tabs.tab(&tab_id)
+                .map(|tab| {
+                    tab.display_items
+                        .iter()
+                        .map(|stack| stack_code(host, stack))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        lines.push(format!("CT tail-default={}", tail_of(&codes(default), 2)));
+        lines.push(format!("CT tail-built={}", tail_of(&codes(built), 3)));
+        if let Some(first) = default
+            .tab(&tab_id)
+            .and_then(|tab| tab.display_items.first())
+        {
+            let present = |tabs: &mod_api::CreativeModeTabs| {
+                tabs.tab(&tab_id).is_some_and(|tab| {
+                    tab.display_items
+                        .iter()
+                        .any(|stack| stack.is_stackable_with(first))
+                })
+            };
+            lines.push(format!(
+                "CT removed={} default={} built={}",
+                stack_code(host, first),
+                u8::from(present(default)),
+                u8::from(present(built))
+            ));
+        }
+    }
+    if let (Some(built), Ok(search_id)) = (&built, mod_api::Identifier::parse(SEARCH_TAB)) {
+        let items = built
+            .tab(&search_id)
+            .map(|tab| tab.display_items.as_slice())
+            .unwrap_or_default();
+        let count = |id: &str| {
+            items
+                .iter()
+                .filter(|stack| stack.item().id(host) == id)
+                .count()
+        };
+        lines.push(format!(
+            "CT search total={} belt={} pouch={}",
+            items.len(),
+            count(BELT_ITEM),
+            count(POUCH_ITEM)
+        ));
+    }
+    lines
 }
 
 /// `/toolbelt put <item> <count>`: moves the *actual* inventory stacks (damage
@@ -2013,10 +2198,7 @@ fn swap_with_slot(
 /// The belt a swap-family action trades with: the one in the main inventory
 /// (not the main hand — the selected slot cannot be the other side), with its
 /// inventory index. `None` when the player carries no belt there.
-fn find_swap_belt(
-    host: &mut dyn ServerHost,
-    player: PlayerRef,
-) -> Option<(u32, ItemStack)> {
+fn find_swap_belt(host: &mut dyn ServerHost, player: PlayerRef) -> Option<(u32, ItemStack)> {
     let held_slot = held_slot(host, player);
     player
         .inventory_slots(&*host)

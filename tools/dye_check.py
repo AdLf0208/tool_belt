@@ -102,8 +102,29 @@ def main():
         run("setblock", x, y, z, "minecraft:air")
         run("setblock", x, y, z, "minecraft:crafting_table")
         wait(2)
-        run("command", f"tp @s {float(x) - 0.5} {y} {float(z) + 0.5}")
-        wait(3)
+        # Repair the stand floor and teleport dimension-qualified until the
+        # player is actually beside the table (dragon charges and slow
+        # teleports under load otherwise leave the interact out of reach).
+        # The whole footprint under the standing corner is filled: with only
+        # two of the four blocks the player can drop through the missing
+        # corner of an End crater (hosted run 50197172901 landed at y=62 for
+        # a y=64 target).
+        for dx in (-1, 0):
+            for dz in (0, 1):
+                run("command", f"execute in minecraft:the_end run setblock {int(x)+dx} {int(y)-1} {int(z)+dz} minecraft:stone")
+        landed = False
+        for _tp in range(6):
+            run("command", f"execute in minecraft:the_end run tp @s {float(x) - 0.5} {y} {float(z) + 0.5}")
+            wait(12)
+            pos = (run("state").get("player") or {}).get("position") or []
+            if len(pos) == 3 and abs(pos[0] - (float(x) - 0.5)) < 0.6 and abs(pos[2] - (float(z) + 0.5)) < 0.6 and abs(pos[1] - float(y)) < 1.6:
+                landed = True
+                break
+            for dx in (-1, 0):
+                for dz in (0, 1):
+                    run("command", f"execute in minecraft:the_end run setblock {int(x)+dx} {int(y)-1} {int(z)+dz} minecraft:stone")
+        if not landed:
+            raise SystemExit(f"the player never landed beside the crafting table: {pos}")
         run("command", "clear @s")
         for item, count in items:
             run("give", item, str(count))
@@ -114,9 +135,21 @@ def main():
         run("command", "item replace entity @s hotbar.8 with minecraft:stone 1")
         run("select", "9")
         wait(2)
-        run("interact", x, y, z)
-        wait(5)
-        if 200 not in slots_by_id():
+        # Face-arg interact clicks the west face directly (no crosshair
+        # needed); retry until the crafting grid is actually open. A table
+        # that did not open yet raises from slots(), so each attempt catches
+        # it instead of aborting the loop (hosted flakes under load).
+        opened = False
+        for attempt in range(1, 7):
+            run("interact", x, y, z, "west")
+            wait(10)
+            try:
+                opened = 200 in slots_by_id()
+            except SystemExit as error:
+                print(f"debug table open {attempt}: {error}")
+            if opened:
+                break
+        if not opened:
             raise SystemExit(
                 f"the crafting grid (result slot 200) is not open: {run('state')}"
             )

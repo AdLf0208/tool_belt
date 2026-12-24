@@ -221,6 +221,10 @@ pub struct ServerConfig {
     /// `allowAllNonStackableItems` (upstream default `true`).
     pub allow_all_non_stackable: bool,
     pub anvil_upgrading: AnvilUpgrading,
+    /// Which creative-tab edit set the content hook applies (see
+    /// [`CreativeTabProbe`]): upstream has no such key, and its absence is
+    /// upstream's shape.
+    pub creative_tab_probe: CreativeTabProbe,
 }
 
 impl Default for ServerConfig {
@@ -230,6 +234,7 @@ impl Default for ServerConfig {
             blacklist: Vec::new(),
             allow_all_non_stackable: true,
             anvil_upgrading: AnvilUpgrading::Auto,
+            creative_tab_probe: CreativeTabProbe::Default,
         }
     }
 }
@@ -288,6 +293,10 @@ pub fn parse_config(text: &str) -> ServerConfig {
                 "auto" => config.anvil_upgrading = AnvilUpgrading::Auto,
                 _ => {}
             },
+            "creativeTabProbe" => match value {
+                "lane" => config.creative_tab_probe = CreativeTabProbe::Lane,
+                _ => config.creative_tab_probe = CreativeTabProbe::Default,
+            },
             _ => {}
         }
     }
@@ -315,7 +324,11 @@ pub fn format_config(config: &ServerConfig) -> String {
          # When false, non-stackable items are no longer allowed by default.\n\
          allowAllNonStackableItems = {}\n\
          # Anvil upgrading: off, auto or on (auto enables it while the sewing kit is absent).\n\
-         anvilUpgrading = {}\n",
+         anvilUpgrading = {}\n\
+         # Which creative-tab edit set the toolbelt applies: `default` is the\n\
+         # upstream belt+pouch append; `lane` additionally proves the ordered\n\
+         # edit kinds (insert before/after, remove) in the creative catalog.\n\
+         creativeTabProbe = {}\n",
         format_item_list(&config.whitelist),
         format_item_list(&config.blacklist),
         config.allow_all_non_stackable,
@@ -323,7 +336,8 @@ pub fn format_config(config: &ServerConfig) -> String {
             AnvilUpgrading::Off => "off",
             AnvilUpgrading::Auto => "auto",
             AnvilUpgrading::On => "on",
-        }
+        },
+        config.creative_tab_probe.label()
     )
 }
 
@@ -432,8 +446,7 @@ pub fn sector_at_with(
     let dx = mouse[0] - centre[0];
     let dy = mouse[1] - centre[1];
     let distance = (dx * dx + dy * dy).sqrt();
-    if distance < RADIAL_RADIUS_IN
-        || (!allow_click_outside_bounds && distance >= RADIAL_RADIUS_OUT)
+    if distance < RADIAL_RADIUS_IN || (!allow_click_outside_bounds && distance >= RADIAL_RADIUS_OUT)
     {
         return None;
     }
@@ -521,6 +534,71 @@ pub struct ClientDisplay {
     /// `minecraftHasNoCircles` (`ConfigData.java:193-196`, upstream default
     /// `false`): false draws pie-arc sectors, true draws filled tiles.
     pub minecraft_has_no_circles: bool,
+}
+
+/// The client config key that selects the creative-tab edit probe.
+pub const CREATIVE_TAB_PROBE_KEY: &str = "creativeTabProbe";
+
+/// Which edit set `edit_creative_mode_tab_contents` applies to the tools tab.
+///
+/// Upstream only appends its two items (`ToolBelt.java:145-152`). The `Lane`
+/// value is the gate's probe: it keeps the belt append and adds one ordered
+/// edit of each remaining kind around it (`InsertBefore`, `InsertAfter`,
+/// `Remove`), so the in-game readback can prove every kind the lane carries
+/// against the default catalog. It is off unless `toolbelt-client.toml` asks
+/// for it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CreativeTabProbe {
+    /// Upstream's shape: append the belt, append the pouch.
+    #[default]
+    Default,
+    /// The append plus one edit of each ordered kind, and the tab's first
+    /// default stack removed.
+    Lane,
+}
+
+impl CreativeTabProbe {
+    /// The value written to (and read from) the client config.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Default => "default",
+            Self::Lane => "lane",
+        }
+    }
+}
+
+/// Parses [`CREATIVE_TAB_PROBE_KEY`] out of the client config text: `lane`
+/// turns the probe on, every other value (and a missing key) is upstream's
+/// default shape.
+pub fn parse_creative_tab_probe(text: &str) -> CreativeTabProbe {
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some((name, value)) = line.split_once('=')
+            && name.trim() == CREATIVE_TAB_PROBE_KEY
+        {
+            return if value.trim() == CreativeTabProbe::Lane.label() {
+                CreativeTabProbe::Lane
+            } else {
+                CreativeTabProbe::Default
+            };
+        }
+    }
+    CreativeTabProbe::Default
+}
+
+/// The last `n` entries of `codes` as `index:code` pairs, comma joined (the
+/// creative readback's tail line: the belt's neighbours with their places).
+pub fn tail_of(codes: &[String], n: usize) -> String {
+    let start = codes.len().saturating_sub(n);
+    codes[start..]
+        .iter()
+        .enumerate()
+        .map(|(offset, code)| format!("{}:{code}", start + offset))
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 fn client_bool(text: &str, key: &str) -> bool {
@@ -651,10 +729,7 @@ pub enum ReleaseAction {
 }
 
 /// The release decision for one `hovered` sector under the setting.
-pub fn release_action(
-    release_to_swap: bool,
-    hovered: Option<VisibleSector>,
-) -> ReleaseAction {
+pub fn release_action(release_to_swap: bool, hovered: Option<VisibleSector>) -> ReleaseAction {
     if !release_to_swap {
         return ReleaseAction::TapSwap;
     }
@@ -1272,7 +1347,11 @@ mod tests {
         // takes the held stack; occupied slots are never touched.
         assert_eq!(insert_target(&[false, false]), Some(0));
         assert_eq!(insert_target(&[true, false, true]), Some(1));
-        assert_eq!(insert_target(&[true, true]), None, "a full belt inserts nowhere");
+        assert_eq!(
+            insert_target(&[true, true]),
+            None,
+            "a full belt inserts nowhere"
+        );
         assert_eq!(insert_target(&[]), None);
     }
 
@@ -1283,7 +1362,10 @@ mod tests {
         // first (next) or last (prev) occupied slot.
         let occupied = [true, false, true];
         assert_eq!(cycle_target(&occupied, None, CycleDirection::Next), Some(0));
-        assert_eq!(cycle_target(&occupied, None, CycleDirection::Previous), Some(2));
+        assert_eq!(
+            cycle_target(&occupied, None, CycleDirection::Previous),
+            Some(2)
+        );
         assert_eq!(
             cycle_target(&occupied, Some(0), CycleDirection::Next),
             Some(2),
@@ -1308,8 +1390,14 @@ mod tests {
             Some(2),
             "a current slot that emptied still cycles from its place"
         );
-        assert_eq!(cycle_target(&[true], Some(0), CycleDirection::Next), Some(0));
-        assert_eq!(cycle_target(&[false, false], None, CycleDirection::Next), None);
+        assert_eq!(
+            cycle_target(&[true], Some(0), CycleDirection::Next),
+            Some(0)
+        );
+        assert_eq!(
+            cycle_target(&[false, false], None, CycleDirection::Next),
+            None
+        );
         assert_eq!(cycle_target(&[], Some(0), CycleDirection::Previous), None);
     }
 
@@ -1383,9 +1471,15 @@ mod tests {
             }
             a
         };
-        assert!((first_angle - start).abs() < 1e-4, "first corner on the start edge: {first_angle} vs {start}");
+        assert!(
+            (first_angle - start).abs() < 1e-4,
+            "first corner on the start edge: {first_angle} vs {start}"
+        );
         let end = radial_angle(2.0 + 0.5, 3.0);
-        assert!((last_angle - end).abs() < 1e-4, "last corner on the end edge: {last_angle} vs {end}");
+        assert!(
+            (last_angle - end).abs() < 1e-4,
+            "last corner on the end edge: {last_angle} vs {end}"
+        );
         assert!((dist(quads[0][0]) - RADIAL_RADIUS_IN).abs() < 0.01);
         // Hovered expands the outer radius by upstream's 4px.
         let hovered = wedge_quads(2, 3, centre, true);
@@ -1394,8 +1488,14 @@ mod tests {
             .flatten()
             .map(|p| dist(*p))
             .fold(0.0f32, f32::max);
-        assert!((outer - (RADIAL_RADIUS_OUT + 4.0)).abs() < 0.01, "hover expands outer radius, got {outer}");
-        assert!(wedge_quads(0, 0, centre, false).is_empty(), "no sectors, no quads");
+        assert!(
+            (outer - (RADIAL_RADIUS_OUT + 4.0)).abs() < 0.01,
+            "hover expands outer radius, got {outer}"
+        );
+        assert!(
+            wedge_quads(0, 0, centre, false).is_empty(),
+            "no sectors, no quads"
+        );
     }
 
     #[test]
@@ -1403,7 +1503,10 @@ mod tests {
         let default = parse_client_display("");
         assert!(!default.display_empty_slots && !default.release_to_swap);
         assert!(!default.allow_click_outside_bounds && !default.clip_mouse_to_circle);
-        assert!(!default.minecraft_has_no_circles, "upstream default is pie arcs (false)");
+        assert!(
+            !default.minecraft_has_no_circles,
+            "upstream default is pie arcs (false)"
+        );
         let parsed = parse_client_display(
             "# comment\ndisplayEmptySlots = true\nreleaseToSwap = true\nallowClickOutsideBounds = true\nclipMouseToCircle = true\n",
         );
@@ -1425,6 +1528,49 @@ mod tests {
         assert!(formatted.contains("clipMouseToCircle = true"));
         assert!(formatted.contains("minecraftHasNoCircles = false"));
         assert_eq!(parse_client_display(&formatted), parsed);
+    }
+
+    #[test]
+    fn the_creative_tab_probe_is_upstreams_shape_unless_the_config_says_lane() {
+        assert_eq!(
+            parse_creative_tab_probe(""),
+            CreativeTabProbe::Default,
+            "no key reads as upstream's append-only shape"
+        );
+        assert_eq!(
+            parse_creative_tab_probe("# creativeTabProbe = lane\ndisplayEmptySlots = true\n"),
+            CreativeTabProbe::Default,
+            "a commented key is not a value"
+        );
+        assert_eq!(
+            parse_creative_tab_probe("creativeTabProbe = lane\n"),
+            CreativeTabProbe::Lane
+        );
+        assert_eq!(
+            parse_creative_tab_probe("creativeTabProbe = default\n"),
+            CreativeTabProbe::Default
+        );
+        assert_eq!(
+            parse_creative_tab_probe("creativeTabProbe = nonsense\n"),
+            CreativeTabProbe::Default,
+            "an unknown value keeps the default shape"
+        );
+        let lane = parse_config("creativeTabProbe = lane\n");
+        assert_eq!(lane.creative_tab_probe, CreativeTabProbe::Lane);
+        assert!(
+            format_config(&lane).contains("creativeTabProbe = lane"),
+            "the written config carries the probe key"
+        );
+        assert_eq!(parse_config(&format_config(&lane)), lane);
+    }
+
+    #[test]
+    fn the_tail_names_the_last_entries_with_their_indexes() {
+        let codes: Vec<String> = ["a", "b", "c", "d"].map(String::from).to_vec();
+        assert_eq!(tail_of(&codes, 2), "2:c,3:d");
+        assert_eq!(tail_of(&codes, 9), "0:a,1:b,2:c,3:d");
+        assert_eq!(tail_of(&codes, 0), "");
+        assert_eq!(tail_of(&[], 3), "");
     }
 
     #[test]
@@ -1458,7 +1604,10 @@ mod tests {
             None,
             "inside the hub never selects, at either setting"
         );
-        assert_eq!(sector_at_with(at_dist(80.0), centre, 3, true), sector_at_with(at_dist(80.0), centre, 3, true));
+        assert_eq!(
+            sector_at_with(at_dist(80.0), centre, 3, true),
+            sector_at_with(at_dist(80.0), centre, 3, true)
+        );
     }
 
     #[test]
@@ -1478,8 +1627,16 @@ mod tests {
             "clamped onto radiusOut * 0.975, got distance {distance}"
         );
         assert_eq!(clamped[1], 100.0, "same ray");
-        assert_eq!(clip_point([145.0, 100.0], centre), [145.0, 100.0], "inside untouched");
-        assert_eq!(clip_point(centre, centre), centre, "the hub itself is untouched");
+        assert_eq!(
+            clip_point([145.0, 100.0], centre),
+            [145.0, 100.0],
+            "inside untouched"
+        );
+        assert_eq!(
+            clip_point(centre, centre),
+            centre,
+            "the hub itself is untouched"
+        );
     }
 
     #[test]
@@ -1487,16 +1644,10 @@ mod tests {
         use VisibleSector::{Insert, Slot};
         // Default (false): letting go keeps this port's retained slot-0 tap
         // whatever is hovered (upstream closes inert; deviation stands).
-        assert_eq!(
-            release_action(false, Some(Slot(2))),
-            ReleaseAction::TapSwap
-        );
+        assert_eq!(release_action(false, Some(Slot(2))), ReleaseAction::TapSwap);
         assert_eq!(release_action(false, None), ReleaseAction::TapSwap);
         // On: the hovered sector trades; no sector closes inert.
-        assert_eq!(
-            release_action(true, Some(Slot(2))),
-            ReleaseAction::Pick(2)
-        );
+        assert_eq!(release_action(true, Some(Slot(2))), ReleaseAction::Pick(2));
         assert_eq!(release_action(true, Some(Insert)), ReleaseAction::Insert);
         assert_eq!(release_action(true, None), ReleaseAction::Close);
     }

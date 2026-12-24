@@ -92,6 +92,11 @@ def main():
         # proceeds until an anvil station is actually open.
         last = None
         for attempt in range(4):
+            # A dragon death respawns the player in the Overworld, where
+            # plain tp/setblock would operate in the wrong dimension and
+            # the stand spot reads feet ~61 forever. Refresh Resistance
+            # and work dimension-qualified in the End from here on.
+            run("command", "execute in minecraft:the_end run effect give @s minecraft:resistance 9999 255")
             run("close")
             wait(3)
             # A screen left open suppresses look turns (the pointer belongs
@@ -101,28 +106,35 @@ def main():
                     break
                 run("key", "esc", "tap")
                 wait(10)
-            # The dragon craters the platform floor over a long run; repair
-            # the blocks under the stand spot and the anvil so neither the
-            # player nor the anvil falls through.
-            run("setblock", str(int(x) - 1), str(int(y) - 1), z, "minecraft:stone")
-            run("setblock", x, str(int(y) - 1), z, "minecraft:stone")
-            run("setblock", x, y, z, "minecraft:air")
-            run("setblock", x, y, z, "minecraft:anvil")
+            # Clear a cavity first (the station may sit inside island rock),
+            # then repair the stand floor: the dragon craters the platform
+            # floor over a long run, so neither the player nor the anvil
+            # falls through.
+            run("command", f"execute in minecraft:the_end run fill {int(x)-1} {y} {z} {int(x)+1} {int(y)+1} {int(z)+1} minecraft:air")
+            run("command", f"execute in minecraft:the_end run setblock {int(x)-1} {int(y)-1} {z} minecraft:stone")
+            run("command", f"execute in minecraft:the_end run setblock {x} {int(y)-1} {z} minecraft:stone")
+            run("command", f"execute in minecraft:the_end run setblock {x} {y} {z} minecraft:air")
+            run("command", f"execute in minecraft:the_end run setblock {x} {y} {z} minecraft:anvil")
             wait(2)
             # Stand beside it: the crafting leg (and the previous step) may have
             # left the player elsewhere, and `interact` refuses a block out of reach.
-            run("command", f"tp @s {float(x) - 0.5} {y} {float(z) + 0.5}")
+            run("command", f"execute in minecraft:the_end run tp @s {float(x) - 0.5} {y} {float(z) + 0.5}")
             # Under machine load a teleport can take well over a few ticks to
             # land (or not land at all before the next commands race past
             # it); re-issue until the player is actually beside the anvil.
             landed = False
             for _tp in range(6):
+                # Repair the floor right before this teleport: the dragon
+                # craters the perch-adjacent platform blocks in flight, so
+                # a floor repaired a minute ago may already be gone.
+                run("command", f"execute in minecraft:the_end run setblock {int(x)-1} {int(y)-1} {z} minecraft:stone")
+                run("command", f"execute in minecraft:the_end run setblock {x} {int(y)-1} {z} minecraft:stone")
+                run("command", f"execute in minecraft:the_end run tp @s {float(x) - 0.5} {y} {float(z) + 0.5}")
                 wait(12)
                 pos = (run("state").get("player") or {}).get("position") or []
                 if len(pos) == 3 and abs(pos[0] - (float(x) - 0.5)) < 0.6 and abs(pos[2] - (float(z) + 0.5)) < 0.6 and abs(pos[1] - float(y)) < 1.6:
                     landed = True
                     break
-                run("command", f"tp @s {float(x) - 0.5} {y} {float(z) + 0.5}")
             if not landed:
                 last = (f"player at {pos}, never landed beside the anvil", menu())
                 print(f"fresh anvil attempt {attempt + 1} teleport never landed: {last}")
@@ -131,13 +143,24 @@ def main():
             # menu on the right click instead of the anvil.
             run("select", "5")
             wait(2)
+            # Re-teleport immediately before interacting: a dragon charge in
+            # the seconds since the landing check can fling the player out
+            # of reach (seen at 21+ blocks away in one hosted run).
+            run("command", f"execute in minecraft:the_end run tp @s {float(x) - 0.5} {y} {float(z) + 0.5}")
+            wait(12)
             # Face-arg interact clicks the west face directly (reachability
             # only, no crosshair needed — probe-proven); the aim-settle loop
             # below it is the fallback for when even that is refused.
-            opened = run("interact", x, y, z, "west")
-            wait(4)
-            if opened.get("screen") in ("container", "station") and menu().get("station") == "Anvil":
-                return
+            for _face in range(3):
+                opened = run("interact", x, y, z, "west")
+                # The menu state can lag the interact reply under load;
+                # poll for the station before declaring failure (a second
+                # interact while the menu is open only errors).
+                for _poll in range(5):
+                    wait(10)
+                    if menu().get("station") == "Anvil":
+                        return
+                print(f"fresh anvil face-interact try {_face + 1}: {opened}")
             # Aim until the crosshair actually rests on the anvil: turns are
             # eased over wall-clock seconds and can still be in flight (or
             # fighting an earlier leg's turn) long after a few ticks under
@@ -145,10 +168,6 @@ def main():
             settled = False
             for _aim in range(8):
                 run("look-at-block", x, y, z, "west")
-                # The west face from the stand spot (x-0.5, z+0.5) is due
-                # east and ~49.5 degrees down; set it numerically too in
-                # case an eased turn is still fighting the block aim.
-                run("look", "-90", "49.55")
                 wait(10)
                 aimed = run("looking-at")
                 target = aimed.get("block") or {}
@@ -174,6 +193,14 @@ def main():
         run("click-slot", str(find(right)), "shift")
         wait(6)
         info = menu().get("info") or {}
+        # Under load the result can lag the clicks by many ticks; poll for
+        # it (the caller's checks still fail exact if it never arrives, and
+        # the leather/nine-slot controls legitimately stay None).
+        for _poll in range(10):
+            if info.get("result") is not None:
+                break
+            wait(10)
+            info = menu().get("info") or {}
         return info.get("result"), info.get("anvil_cost")
 
     failures = []
@@ -233,11 +260,24 @@ def main():
         check(TOOL in offered, f"the result lost the stored tool: {offered}")
         pouches_before = count(POUCH)
         run("click-slot", "650", "shift")
-        wait(4)
+        # Poll for the take to land (level spent, pouch consumed, upgraded
+        # belt held); the checks below still fail exact if it never does.
         after = level()
         pouches_after = count(POUCH)
         belt_slot = find(BELT)
         taken = components(belt_slot)
+        for _poll in range(12):
+            if (
+                after == before - COSTS[from_size]
+                and pouches_after == pouches_before - 1
+                and size_in(taken) == from_size + 1
+            ):
+                break
+            wait(10)
+            after = level()
+            pouches_after = count(POUCH)
+            belt_slot = find(BELT)
+            taken = components(belt_slot)
         print(
             f"  taken: belt at slot {belt_slot} size {size_in(taken)}, "
             f"pouches {pouches_before}->{pouches_after}, level {before}->{after}"
