@@ -1,6 +1,6 @@
 id = "toolbelt"
 name = "Tool Belt"
-version = "0.2.14"
+version = "0.2.16"
 description = """A port of Tool Belt for Horizon: a belt item that stores tools in its own
 2-to-9 slots. A right click with an allowed off-hand stack inserts it, a sneak right click
 moves the first stored tool back to the inventory, and any other right click opens the belt
@@ -24,6 +24,6 @@ side = "both"
 capabilities = ["registries"]
 
 [native]
-game = "26.3"
-horizon = "7ec3f5b46c2cd06bff377e8080bffef3e7edff19"
-mixins = "e59da9094f0c2fdda6c627fe9eff22dec6a906f0"
+game = "26.4.1"
+horizon = "ee172b7b26ebc080a62d0914363e5e3c4de68c84"
+mixins = "4b21053b491513f3991272cca1898e39889de06c"

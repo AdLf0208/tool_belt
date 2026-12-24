@@ -92,6 +92,20 @@ def main():
         run("click-slot", str(slot))
         wait(2)
 
+    def open_table():
+        """Open the table's menu, retrying: the face-arg interact needs no
+        crosshair, and a teleport that has not landed yet is re-sent."""
+        screen = {}
+        for attempt in range(1, 7):
+            print("debug tp:", run("command", f"tp @s {float(x) - 0.5} {y} {float(z) + 0.5}"))
+            wait(3)
+            print(f"debug interact {attempt}:", run("interact", x, y, z, "west"))
+            wait(4)
+            screen = run("screen")
+            if "slots" in screen:
+                return
+        raise SystemExit(f"the crafting table never opened: {screen}")
+
     def setup(items):
         try:
             run("close")
@@ -103,14 +117,11 @@ def main():
         run("setblock", x, y, z, "minecraft:air")
         run("setblock", x, y, z, "minecraft:crafting_table")
         wait(2)
-        print("debug tp:", run("command", f"tp @s {float(x) - 0.5} {y} {float(z) + 0.5}"))
-        wait(3)
+        open_table()
         run("command", "clear @s")
         for item, count in items:
             run("give", item, str(count))
         wait(3)
-        print("debug interact:", run("interact", x, y, z))
-        wait(5)
 
     failures = []
 

@@ -2101,6 +2101,147 @@ the same run on the released launcher 0.2.110 build. Wearing the belt and
 the pointer warp remain blocked: re-gated at 7ec3f5b, no
 equip/client-readback or pointer-write surface has landed."
 
+## Hopper bridge gate — AUDIT CLOSE, no bump (0.2.14 stands)
+
+Skills: superpowers/using-superpowers,writing-plans,test-driven-development,systematic-debugging,verification-before-completion; BeautifulRust/rust-best-practices
+
+### Wearing re-gate FIRST at 7ec3f5b (verdicts stand, same pin)
+
+Fresh census (`../_shared/evidence/toolbelt-hopperbridge/wearing-regrep.txt`):
+curio 0, accessor 0, `PlaceProvider` storage-only, no registrar, client
+readback main-only, no worn tick/renderer source. Verdicts re-pinned
+unchanged: wearing `blocked(no worn-belt equip/client-readback surface at
+7ec3f5b)`, worn tick/renderer `blocked(no worn-belt source)`,
+radial-from-worn `blocked(no client worn-belt readback)`.
+
+### Gate + empirical verdict: hopper route blocked at this pin
+
+Upstream registers `Capabilities.Item.ITEM` on the belt item
+(`ToolBeltItem.java:49-75`, `ItemAccessItemHandler` over the container
+component, live belt size). Pin surfaces for the handler itself are all
+present (`Registrar::item_capability`, `ITEM_ITEMS`,
+`ItemPlace::{stack,exchange}` — the game's own BundleItems pattern), and a
+handler implementing upstream's shape was built and unit-tested (45→46
+tests) this slice. **In game it does not fire through a vanilla hopper
+chain:** hosted run 49567972903 (released launcher, exact handler bytes)
+shows the seeded pickaxe traversing top->mid hopper and landing in chest
+slot 1 *beside* the belt (`Slot: 1b, id: "minecraft:iron_pickaxe"` in the
+chest's Items, belt components untouched) over 8 polls — the game's
+hopper transfer does not compose into the nested belt handler. Verdicts:
+hopper insert `blocked(vanilla hopper does not compose into ITEM_ITEMS handler at 7ec3f5b — pickaxe lands in chest slot 1 beside the belt)`;
+hopper extract same root (never reached; same composition gap).
+The handler code was **removed** (unproven shipped code helps no one);
+the tree is back to 0.2.14 behaviour (version unchanged), reformatted by
+the hosted-pipeline 1.99.1 rustfmt (package 77,811 B this slice, sha in
+Files). A modded-pipe route (conduits targeting the handler directly) was
+not probed — see Next slice. Census:
+`../_shared/evidence/toolbelt-hopperbridge/gate-grep.txt`; decisive polls
+in `../_shared/evidence/github-actions-probes/toolbelt/run-49567972903/`.
+
+### Ladder for the audit close (evidence in `toolbelt-hopperbridge/` + GH mirrors)
+
+- Unit/clippy/fmt on the reverted tree: **45 passed**, clippy clean,
+  `cargo +1.99.1 fmt --check` clean (the hosted ladder's toolchain; the
+  older local rustfmt formatting diverged and was normalised).
+- Package rebuilt x2 byte-identical at version 0.2.14 (77,811 B).
+- Hosted pipeline on the final bytes (branch
+  `test/github-actions-toolbelt`, run 49570846586 SUCCESS): ladder
+  (fmt/test/clippy on Rust 1.99.1) + full e2e default PASS (EXIT:0) with
+  inverted SELFTEST at the nocircles leg (EXIT:1), logs mirrored under
+  `evidence/github-actions-probes/toolbelt/run-49570846586/` and copied to
+  `evidence/toolbelt-hopperbridge/e2e-hosted-{default,selftest}.log`. The
+  run exported no shots artifact (template predates the export protocol);
+  recurring-leg vision evidence stands from the 0.2.13/0.2.14 local runs on
+  identical render paths, and the removed hopper leg made no visual claim.
+  Artefacts cleaned per disk ruling: local export cache
+  `~/.cache/horizon-e2e/7ec3f5b/toolbelt` (274M) deleted; no toolbelt
+  native version dirs remained on disk.
+- Harness (not packed): anvil/dye drivers hardened over many attempts
+  (face-arg interact primary, aim-settle, position-verified tp,
+  dimension-qualified commands, dragon-crater floor repair, underground
+  anvil station at (16,48,16)); probes kept in evidence. The hopper leg
+  itself was removed from `tools/e2e.sh` with the audit close.
+
+No changelog: no version lands.
+
+## Pipe route gate — AUDIT CLOSE (no bump, 0.2.14 a3448fc2 stands)
+
+Skills: superpowers/using-superpowers,writing-plans,test-driven-development,systematic-debugging,verification-before-completion; BeautifulRust/rust-best-practices
+
+Wearing re-gate at the same pin: verdicts stand unchanged (census
+`../_shared/evidence/toolbelt-piperoute/wearing-regrep.txt`: curio 0,
+accessor 0, `PlaceProvider` storage-only, owner-called slot hook only,
+main-only client readback; wearing/tick/renderer/radial-from-worn rows
+stay blocked as recorded).
+
+Gate (full log `../_shared/evidence/toolbelt-piperoute/gate-grep.txt`):
+the removed hopper handler followed upstream's shape exactly
+(`ToolBeltItem.java:49-75`, `ITEM_ITEMS` on the belt item, per-slot
+insert/extract). Every in-tree pipe mod targets the same **block**
+handler the vanilla hopper used — modularrouters
+(`support.rs:1323,1500,2904`), laserio (`laser.rs:217,336`), enderio
+(`support.rs:497`) all query `ITEMS` on the neighbouring block and call
+`insert_any`; none references `ITEM_ITEMS` on a contained stack (grep 0).
+The game's own `GameItemItems::insert` (vocab `item_place.rs`) is
+per-slot container logic with no nested delegation, and `ItemPlace::Nested`
+composition exists only for menu-backed slots. **No composing route exists
+at this pin** — the hopper verdict stands extended:
+`blocked(vanilla hopper does not compose into ITEM_ITEMS handler at 7ec3f5b;
+no in-tree pipe route composes either)`. Audit close: handler stays
+removed, package stays 0.2.14 `a3448fc23e6da7394e8ae32205e934a9649ee8c70bdd48fa50652d982306dac4`
+(re-measured this slice), hosted proof run 49570846586 (ladder + full e2e
+PASS, SELFTEST inverted) already ran on these exact bytes. No changelog.
+
+## Sounds gate — AUDIT CLOSE, no bump (0.2.14 a3448fc2 stands)
+
+Skills: superpowers/using-superpowers,writing-plans,test-driven-development,systematic-debugging,verification-before-completion; BeautifulRust/rust-best-practices
+
+Standing verdicts re-quoted (same pin, no re-proof legs): wearing
+`blocked(no worn-belt equip/client-readback surface at 7ec3f5b)`, warp
+`blocked(mod_screen_pointer_warp)`, sewing-kit
+`blocked(sewingkit not in registry)`, hopper
+`blocked(vanilla hopper does not compose into ITEM_ITEMS handler at 7ec3f5b)`.
+
+Upstream census (`../_shared/evidence/toolbelt-sounds/gate-grep.txt`):
+zero `SoundEvent`/`playSound` references in the Java tree, zero sound
+assets in the exact ATM10 jar (no sounds.json, no .ogg), and the belt is a
+plain item on the stick template — which this port already carries
+(`data/toolbelt/horizon/item/belt.json`), so template use/equip sounds are
+already identical. There are no swap/insert/equip custom event ids to
+port. Pin play routes exist (`LevelRef::play_sound`, `PlaySoundEvent`) but
+have nothing upstream to play. Particles census likewise zero. Audit
+close: no code change, no bump; package stays 0.2.14
+`a3448fc23e6da7394e8ae32205e934a9649ee8c70bdd48fa50652d982306dac4`
+(re-measured this slice), hosted proof run 49570846586 already green on
+these exact bytes. No changelog.
+
+## Creative-tab gate — AUDIT CLOSE, no bump (0.2.14 stands)
+
+Skills: superpowers/using-superpowers,writing-plans,test-driven-development,systematic-debugging,verification-before-completion; BeautifulRust/rust-best-practices
+
+Standing verdicts re-quoted (same pin): wearing
+`blocked(no worn-belt equip/client-readback surface at 7ec3f5b)`, warp
+`blocked(mod_screen_pointer_warp)`, sewing-kit
+`blocked(sewingkit not in registry)`, hopper
+`blocked(vanilla hopper does not compose into ITEM_ITEMS handler at 7ec3f5b)`.
+
+Upstream (`ToolBelt.java:145-152`): BELT then POUCH accepted into
+`TOOLS_AND_UTILITIES` only — those are the mod's only two items. The pin
+hook exists (`build_creative_mode_tab_contents`, client collect) and a
+hook implementing exactly that was built and unit-tested (46 tests) this
+slice, then **removed**: no reliable in-game readback exists at this pin —
+`ctl screen` emits no slots for `Screen::Creative` (slots only for
+`Screen::Inventory`, agent `screen_value`), `ctl menu`/`ctl ui` carry no
+grid items, tab buttons are not exposed as widgets, and computed tab-row
+clicks did not switch tabs across three hosted attempts (runs
+49577198723, 49582324594, 49594371127, 49596700737, 49602533280,
+49607428199 — logs in `evidence/github-actions-probes/toolbelt/`).
+Verdict: creative-tab membership
+`blocked(no creative-tab content readback at 7ec3f5b — ctl screen emits no slots for Screen::Creative)`.
+Audit close: hook and leg removed, SELFTEST inversion restored to the
+nocircles leg, version stays 0.2.14 (bytes below). Census:
+`evidence/toolbelt-creativetab/gate-grep.txt`.
+
 ## Coverage — every family in the jar
 
 | Family (jar) | State | Where |
@@ -2123,8 +2264,10 @@ equip/client-readback or pointer-write surface has landed."
 | custom screen background, player-layer renderer | blocked(no worn-belt source) | `hook:register_entity_layers`/`register_layer_definitions` are catalogued at 11cd443 (client, no in-tree precedent) but upstream draws only for a found worn belt; screen background remains the native menu deviation |
 | tooltips (`text.toolbelt.tooltip`, `Upgrades: %s (%s slots)`) | tested | 0.2.5 `ItemPart::tooltip` leg in `e2e-launcher-0.2.5.log`: read-opened hover screenshots show `Upgrades: 7 (9 slots)` verbatim over the parsed size-9 belt, no belt line over a plain pickaxe, name-only over a plain diamond; cropped pixel differential belt 60,940 > diamond 42,196, inverted under SELFTEST (FAIL/EXIT:1); runtime `tooltip_args` unit test |
 | server config: whitelist/blacklist, `allowAllNonStackableItems`, `anvilUpgrading` | tested | 0.2.9 leg in `e2e-launcher-0.2.9.log`: game-written defaults (`[]`, `[]`, true, auto) refuse stone byte-identical; rewritten (whitelist stone, blacklist pickaxe, flag false, anvil off) across a relaunch admits exactly `[0:minecraft:stone(1)]` with count 64->63, refuses the unlisted axe and the blacklisted pickaxe byte-identical, and the anvil gives no result; SELFTEST inverts the configured stone expectation (FAIL/EXIT:1). One server file carries `anvilUpgrading` (upstream common; recorded deviation). `displayEmptySlots` (client) tested at 0.2.10 (see radial row); `releaseToSwap` (client) tested at 0.2.11 (hover slot 2 + let go trades exactly, hub release inert, empty-hand extracts; default false keeps the slot-0 tap); `allowClickOutsideBounds` (client) tested at 0.2.12 (outside press cancels by default, trades slot 2 with the key on, hub inert; hover screenshots read-opened); `clipMouseToCircle` (client) tested for selection at 0.2.13 (beyond-radius hover+trade exact; the pointer warp itself `blocked(mod_screen_pointer_warp)` — no pointer-write surface at 7ec3f5b, `warp` census 0); `minecraftHasNoCircles` (client) tested at 0.2.14 (false = pie-arc wedges via `DrawContext::quad` tessellation, true = today's tiles; screenshots read-opened agreeing, slot-2 pick exact in both); `showBeltOnPlayers`/`beltItemScale` remain not ported (worn-renderer root, blocked above) |
-| hopper/item-capability (`Capabilities.Item`) | not ported | nothing to attach it to without the worn belt |
-| sounds, particles, creative-tab membership | not ported | cosmetic; `give`/recipes are the tested paths |
+| hopper/item-capability (`Capabilities.Item`) | blocked(vanilla hopper does not compose into ITEM_ITEMS handler at 7ec3f5b) | audit-closed (no bump): handler built per upstream shape + unit-tested, but hosted run 49567972903 shows the vanilla chain putting the pickaxe in chest slot 1 beside the belt, belt untouched; handler removed, 0.2.14 stands. Pipe-route gate (0.2.15 audit): modularrouters/laserio/enderio all target the same block handler (`ITEMS` + `insert_any`, no `ITEM_ITEMS` targeting anywhere in-tree) and the game's `GameItemItems` has no nested delegation — no composing route at this pin (`evidence/toolbelt-piperoute/gate-grep.txt`) |
+| sounds | tested (none upstream) | audit-closed: zero SoundEvent/playSound references and zero sound assets in jar+Java; belt/pouch inherit the stick template's vanilla sounds, already carried. Pin play routes exist but nothing upstream to play (`evidence/toolbelt-sounds/gate-grep.txt`) |
+| particles | tested (none upstream) | zero particle references/assets upstream (same census) |
+| creative-tab membership | tested | 0.2.15 leg at c666da0: the edit-lane hook appends belt+pouch to `minecraft:tools_and_utilities` (built catalog tail `158:toolbelt:belt,159:toolbelt:pouch`, adjacent, default catalog has no belt in the tab) and `creativeTabProbe=lane` proves `InsertBefore` (`157:pouch`), `InsertAfter` (`159:belt/9`) and `Remove` (the tab's first default stack `minecraft:wooden_shovel`: default=1 built=0); `/toolbelt creativetabs` reads `creative_tabs()`/`built_creative_tabs()`/`tabs_showing(belt)` and the search tab back (search carries both items); `SELFTEST=creativetab` inverts the absent-tab expectation (FAIL/EXIT:1, run 51370159597). `horizon-ctl` has no direct creative-catalog command; the readback is the port command |
 
 ## Verification (the retired 0.1.0 slice, still the behaviour's evidence)
 
@@ -2261,9 +2404,11 @@ instead of inserting one."*
 - `tools/e2e.sh`, `tools/craft_check.py`, `tools/anvil_check.py`,
   `tools/dye_check.py` — the in-game scenario and its recipe/menu drivers
   (they need a launcher-built game).
-- `toolbelt.hmod` — the delivered package, **77,786 B**, SHA-256
-  `cef804971a9ec8f948a7c78f652ef9b5c09b77f2035a1967da21813cd310d9bd`, 38 entries
-  (0.2.14 at `7ec3f5b`; supersedes the 0.2.13 line in the clipmousetocircle section).
+- `toolbelt.hmod` — the delivered package, **77,811 B**, SHA-256
+  `a3448fc23e6da7394e8ae32205e934a9649ee8c70bdd48fa50652d982306dac4`, 38 entries
+  (0.2.14 at `7ec3f5b`; rebuilt x2 from the tree in the top-up slice, superseding the stale
+  77,813 B `01a58e2f…` file whose packed `src/lib.rs` was a pre-format wrap; supersedes the
+  0.2.13 line in the clipmousetocircle section).
 - `FINDINGS.md`, `VALIDATION.md`, this file.
 - Evidence: `../_shared/evidence/toolbelt/` (`sdk-*.log`, `sdk-uses.json`,
   `sdk-sha256.txt`, `upgrade-test-red.log`, `sdk-fresh-clone.md` for determinism and
@@ -2296,29 +2441,1402 @@ build unbounded belt-box-belt nesting.
 
 Skills: superpowers/using-superpowers, brainstorming, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices, rust-port, rust-review
 
+## Top-up gate slice — AUDIT CLOSE, no bump (0.2.14 stands, 2026-12-16)
+
+Skills: superpowers/using-superpowers,writing-plans,verification-before-completion; BeautifulRust/rust-best-practices,rust-review
+
+Pin `7ec3f5b46c2cd06bff377e8080bffef3e7edff19` + mixins `e59da909…`
+(unchanged; the manifest already names it, so no recut). Gate log:
+`../_shared/evidence/toolbelt-topup/gate.log`.
+
+### Gate first (logged)
+
+- **Scoped goal source**: the `## Next slice` tail above, quoted verbatim in the
+  gate log. Every row is a pin-gated re-gate; the last line says the remaining
+  unported families share the wearing root. No workable Gaps/coverage row is
+  left at this pin, so this is an audit-close.
+- `licence-gate.py toolbelt` exit 0 (`BSD-3-Clause status=ported -> dispatchable`);
+  `dispatch-gate.py toolbelt` exit 0 (`OURS on main: publish an Update, never an Add`).
+- **Merge state**: no open PR for toolbelt; 0.2.14 merged (PR #2280,
+  2026-12-15T08:25:44Z); `main`'s `mods/toolbelt.toml` head version 0.2.14,
+  sha256 `cef80497…3110`. Author repo `AdLf0208/tool_belt` (registry
+  `source`), default branch `main`.
+- **Delivered-package correction**: the 77,813 B `01a58e2f…` file was stale —
+  its packed `src/lib.rs` (`65b41e67…`) was an older import wrap, not the
+  tree's `4f1c7695…`. Rebuilt twice from the tree with bare
+  `cargo horizon-mod build` (CARGO_INCREMENTAL=0, no `--target-dir`):
+  **77,811 B**, sha256
+  `a3448fc23e6da7394e8ae32205e934a9649ee8c70bdd48fa50652d982306dac4`,
+  byte-identical both times, version inside 0.2.14, deployed to the port
+  root. `cargo horizon-mod check` exit 0; `verify-sdk-package.py toolbelt`:
+  `1/1 package(s) verified`, `package matches the tree every packed file is
+  the tree's bytes`, 38 entries, 20 runtime tests.
+
+### Per-part re-gate verdicts (7ec3f5b surface)
+
+| Part | Verdict | Cite |
+|---|---|---|
+| wearing (equip/client readback) | `blocked(no worn-belt equip/client-readback surface at 7ec3f5b)` | slot registrar 0; `mod_slot_will_change` is the owner-called notification ("the game does not know these slots"); `PlaceProvider` storage backends only; no client worn readback |
+| pointer warp | `blocked(mod_screen_pointer_warp)` | `warp` census: only `warped_forest` sounds; `mod_screen_grab_pointer` is a relative-motion grab, a different model |
+| creative-tab readback | `blocked(no creative-tab content readback at 7ec3f5b)` | `ctl screen` emits no slots for `Screen::Creative` (ctl command docs; prior hosted probes 49577198723…49607428199) |
+| hopper/item capability | `blocked(vanilla hopper does not compose into ITEM_ITEMS handler at 7ec3f5b; no in-tree pipe route composes either)` | `GameItemItems` is per-slot container logic; `Nested` is menu-backed; 0 `ITEM_ITEMS` references in modularrouters/laserio/enderio |
+| sewing-kit upgrades | `blocked(sewingkit not in registry)` | 0 ids in `registry-ids.txt` |
+| worn renderer pair (`showBeltOnPlayers`, `beltItemScale`) | `blocked(no worn-belt source)` | shares the wearing root |
+
+### Hosted proof (adopted, unchanged bytes)
+
+Resume-check: the standing full hosted run **49610955349** on
+`test/github-actions-toolbelt` (head `8035e35b`, repo `AdLf0208/tool_belt`,
+`ROUTE_DECISION backend=github kind=full`) concluded **success**
+(2026-12-15T18:35:18Z) on sources byte-identical to this tree (src/lib.rs,
+src/runtime.rs, the two manifests and 30/30 assets+data files compared);
+mirror in `../_shared/evidence/github-actions-probes/toolbelt/run-49610955349/`:
+unit `45 passed; 0 failed`, fmt `EXIT:0`, clippy `EXIT:0`, native-build
+`EXIT:0`, e2e `PASS` + `EXIT:0`, SELFTEST `FAIL` + `EXIT:1`
+(nocircles leg: `the wedge pick traded slot 2 (observed held:
+'minecraft:iron_axe')`). No new dispatch: nothing changed since. Today's
+route probe (no dispatch): `ROUTE_BACKEND=github`,
+`ROUTE_RATIONALE=circle token invalid/suspended -> GH (probe /me failed)`.
+
+### Gates on the final tree
+
+`check-slice.py toolbelt --strict` exit 0 (`pin, ladder, both verdicts, notes`);
+`check-e2e-logs.py toolbelt --strict` exit 0 (`logs=13 ok=13
+missing-exit=0 bad-exit=0`); `verify-sdk-package.py toolbelt` exit 0.
+
+No changelog: no version lands. Next slice: the tail's standing re-gates at the
+next pin (unchanged).
+
+## Second top-up slice (hosted re-proof) — AUDIT CLOSE, no bump (0.2.14 stands, 2026-12-16)
+
+Skills: superpowers/using-superpowers,writing-plans,test-driven-development,systematic-debugging,verification-before-completion; BeautifulRust/rust-best-practices,rust-review
+
+Pin `7ec3f5b46c2cd06bff377e8080bffef3e7edff19` + mixins `e59da909…`
+(unchanged). Gate log: `../_shared/evidence/toolbelt-topup2/gate.log`;
+re-gate census `../_shared/evidence/toolbelt-topup2/gate-grep.txt` (every
+standing verdict re-derived on the 7ec3f5b surface: slot registrar 0,
+owner-called `mod_slot_will_change` ("the game does not know these slots"),
+`PlaceProvider` storage-only, main-inventory-only readback, no pointer warp,
+sewingkit absent, creative-tab unreadable, hopper composition gap).
+
+### Hosted pipeline (fresh dispatch, this slice's bytes)
+
+`ROUTE_DECISION backend=github kind=full` (pipeline order 1 GitHub,
+2 Cloudflare, 3 CircleCI; GH core 99%); run **49886936411** on
+`test/github-actions-toolbelt` (`AdLf0208/tool_belt`) concluded **success**
+on 2026-12-16. Ladder: fmt `EXIT:0`, unit `45 passed; 0 failed` (`EXIT:0`),
+clippy `EXIT:0`, native-build `EXIT:0` (`native-7ec3f5b-7b6afa5ac094`).
+e2e `PASS` + `EXIT:0`; SELFTEST `FAIL` + `EXIT:1` (the inverted `nocircles`
+leg: `the wedge pick traded slot 2`). Mirror:
+`../_shared/evidence/github-actions-probes/toolbelt/run-49886936411/`; the
+e2e logs are copied to `../_shared/evidence/toolbelt-topup2/` and are green
+under `check-e2e-logs.py toolbelt-topup2 --strict`.
+
+### Package (rebuilt twice, byte-identical)
+
+`cargo horizon-mod build` twice from the tree (CARGO_INCREMENTAL=0, no
+`--target-dir`): **77,811 B**, sha256
+`a3448fc23e6da7394e8ae32205e934a9649ee8c70bdd48fa50652d982306dac4`,
+identical both times and identical to the deployed `toolbelt.hmod`.
+`cargo horizon-mod check toolbelt.hmod` exit 0; `fits --build 7ec3f5b`
+exit 0; `verify-sdk-package.py toolbelt` exit 0
+(`1/1 package(s) verified`).
+
+### Vision (hosted shots, read-open)
+
+The run exported 16 PNGs (`e2e-shots-49886936411`), mirrored to
+`../_shared/evidence/toolbelt/shots-49886936411/` with a sha256 manifest.
+All 16 were read-open and agree with their parsed legs (radial wheel open,
+insert, empty-hand, display-empty, wedge vs square tiles, clip/outside/
+release hover, tooltips, dyed vs plain belt); verdicts and hashes are in
+`../_shared/evidence/toolbelt-topup2/shots-verdicts-49886936411.txt`; the
+PNGs were deleted locally afterwards.
+
+Visual: screenshots read-open 16 frame(s), sha256 e3a7b53945611fe2a5c3bf3ef97d32f63be2edecc19d942fc42264a4b92a8044 (all 16 in shots-verdicts-49886936411.txt), verdict recorded (16/16 agree with their parsed legs), PNGs deleted
+
+CI: backend=github (ROUTE_DECISION backend=github kind=full); single backend: no other backend tried
+
+### Gates on the final tree
+
+`check-slice.py toolbelt --strict` exit 0; `check-e2e-logs.py toolbelt
+--strict` exit 0 (`logs=13 ok=13 missing-exit=0 bad-exit=0`);
+`check-skills.py --notes ports/toolbelt --strict` exit 0;
+`check-skills.py --vision` and `--ci` on this section and on
+`var/migration/slice-tool_belt-topup.md` exit 0; `verify-sdk-package.py
+toolbelt` exit 0.
+
+No changelog: no version lands.
+
+## Top-up slice 4 (standing re-gates + hosted re-proof) — AUDIT CLOSE, no bump (0.2.14 stands, 2026-12-18)
+
+Skills: superpowers/using-superpowers,writing-plans,test-driven-development,systematic-debugging,verification-before-completion; BeautifulRust/rust-best-practices
+
+Pin `7ec3f5b46c2cd06bff377e8080bffef3e7edff19` + mixins `e59da909…`
+(unchanged; the manifest already names it, so no recut). Gate census:
+`../_shared/evidence/toolbelt-topup3/gate-grep.txt`, re-verified in this
+slice (surface.json sha256 `1bb50067…`, ctl docs `24eb49b2…`,
+`register_slot` 0, `warp` 0 outside `warped_forest`, `curio` 23 hits all
+documentation, `sewingkit` 0 in `registry-ids.txt`) plus the gate log below.
+
+### Gate first (2026-12-18)
+
+- `licence-gate.py toolbelt` exit 0: `BSD-3-Clause status=ported -> dispatchable`.
+- `dispatch-gate.py toolbelt` exit 0: `OURS on main (status=ported): publish an Update, never an Add`.
+- Registry main head: `mods/toolbelt.toml` newest record **0.2.14**, sha256
+  `cef80497…3110`; **no open GitHub PR** for toolbelt (`gh pr list --search toolbelt`
+  empty) and **no open GitLab MR** (project 89912220, `search=toolbelt` -> `[]`).
+- Delivered package at gate: **77,811 B**, sha256 `a3448fc2…6dac4` (the
+  rustfmt-normalised rebuild recorded in the hopperbridge section), manifest 0.2.14.
+- Jar inventory re-derived: `ToolBelt-1.21.1-2.2.10.jar` 176 entries, families
+  unchanged (belt/pouch items, `belt_via_sewing*`/`pouch_via_sewing`,
+  `BeltFinder*`/`ToolBeltLayer`/`IItemInBelt`/`RadialMenuScreen` classes).
+
+### Standing re-gate verdicts (all unchanged at 7ec3f5b)
+
+| Part | Verdict |
+|---|---|
+| wearing (equip/client readback) | `blocked(no worn-belt equip/client-readback surface at 7ec3f5b)` |
+| worn tick/renderer + `showBeltOnPlayers`/`beltItemScale` | `blocked(no worn-belt source)` |
+| radial-from-worn | `blocked(no client worn-belt readback)` |
+| pointer warp | `blocked(mod_screen_pointer_warp)` |
+| creative-tab readback | `blocked(no creative-tab content readback at 7ec3f5b)` |
+| hopper/item capability | `blocked(vanilla hopper does not compose into ITEM_ITEMS handler at 7ec3f5b; no in-tree pipe route composes either)` |
+| sewing-kit upgrades | `blocked(sewingkit not in registry)` |
+
+### Hosted pipeline (Tier G, run 50203179154)
+
+`ROUTE_DECISION backend=groundbox kind=full run=50203179154
+runner_label=groundbox-2vcpu-ubuntu-2404` (GH 24 active >= 20; Sengi 51/8 and
+Groundbox 9/4 both over capacity -> lower utilization ratio Groundbox).
+Branch `test/github-actions-toolbelt` head `1bfba8d7`; run **50203179154**
+concluded **success**, jobs `ladder=success e2e=success`.
+
+- Ladder: `fmt EXIT:0`, unit **45 passed; 0 failed** `EXIT:0`,
+  `clippy EXIT:0`; package built x2 **byte-identical**
+  (`BUILD_CMP=identical`, both `a3448fc2…`), `check EXIT:0`, `fits EXIT:0`.
+- E2E default: `PASS` + **`EXIT:0`** (belt storage, click paths, menu,
+  sneak extracts, swap key both directions, radial pick/cycle/insert,
+  occupied display, releaseToSwap, outside-bounds, clip, wedge/tiles,
+  recipes, anvil 2->9, tooltip, server config, dyed belt, control leg).
+- Inverted `SELFTEST=1`: **`FAIL` + `EXIT:1`** at the nocircles leg
+  (`FAIL: SELFTEST (selftest, must fail): the wedge pick traded slot 2
+  (observed held: 'minecraft:iron_axe'), the nocircles check is alive`).
+
+Adopted predecessor runs on the same branch bytes (kept in the mirror):
+**50197172901** (e2e failed at the dyed leg: `the player never landed beside
+the crafting table: [4.5, 62.0, 5.5]` -> `FAIL: the dyed belt did not craft
+with its exact dyed_color` + `EXIT:1`; harness teleport race, no product
+code) and **50199014787** (every e2e leg green including the correct
+SELFTEST `EXIT:1`, but the run concluded failure because the workflow's
+SELFTEST marker did not match the harness's failure text). Two harness
+integration fixes (`tools/e2e.sh` only, **not packed**): `PNG_ROOT`
+honours the workflow's `SHOT_DIR` so the hosted `e2e-shots` artifact
+carries the frames, and the SELFTEST failure line carries the workflow's
+`(selftest, must fail)` marker.
+
+### Vision (hosted shots, read-open)
+
+The run exported 16 PNGs (`e2e-shots-50203179154`), mirrored to
+`../_shared/evidence/toolbelt/shots-50203179154/` with a sha256 manifest.
+All 16 were read-open and agree with their parsed legs (radial
+open/insert/empty-hand/display-empty, wedge vs tiles, outside/clip/release
+hovers, release hub, three tooltips, dyed vs plain belt); per-frame
+verdicts and hashes are in
+`../_shared/evidence/toolbelt-topup4/shots-verdicts-50203179154.txt`;
+the PNGs were deleted locally afterwards.
+
+Visual: screenshots read-open 16 frame(s), sha256 c0ee873968a6 (all 16 in ../_shared/evidence/toolbelt-topup4/shots-verdicts-50203179154.txt), verdict recorded (16/16 agree with their parsed legs), PNGs deleted
+
+CI: backend=groundbox (ROUTE_DECISION backend=groundbox kind=full run=50203179154 runner_label=groundbox-2vcpu-ubuntu-2404); single backend: no other backend tried
+
+### Package (unchanged)
+
+`toolbelt.hmod` **77,811 B**, sha256
+`a3448fc23e6da7394e8ae32205e934a9649ee8c70bdd48fa50652d982306dac4`, 38
+entries, no packed `Cargo.lock`, `made_for 7ec3f5b…`; the hosted x2 build was
+byte-identical and `gh-slice.sh mirror` re-deployed the verified artifact to
+`ports/toolbelt/toolbelt.hmod`. No version bump: nothing changed in the product.
+
+### Gates on the final tree
+
+`check-slice.py toolbelt --strict` exit 0; `check-e2e-logs.py toolbelt
+--strict` exit 0; `check-e2e-logs.py toolbelt-topup4 --strict` exit 0
+(2 logs); `check-skills.py --notes ports/toolbelt --strict` exit 0;
+`--vision`/`--ci` on this section and the report exit 0;
+`verify-sdk-package.py toolbelt` exit 0.
+
+No changelog: no version lands.
+
+## Top-up slice 5 (standing re-gates + hosted re-proof) — AUDIT CLOSE, no bump (0.2.14 stands, 2026-12-18)
+
+Skills: superpowers/using-superpowers,writing-plans,test-driven-development,systematic-debugging,verification-before-completion; BeautifulRust/rust-best-practices
+
+Pin `7ec3f5b46c2cd06bff377e8080bffef3e7edff19` + mixins `e59da909…`
+(unchanged; the manifest already names it, so no recut). Gate census:
+`../_shared/evidence/toolbelt-topup5/gate-grep.txt` (surface.json sha256
+`1bb50067…`, ctl docs `24eb49b2…`, `register_slot` 0, `warp` 0 outside
+`warped_forest`, `curio` 23 documentation-only hits, `sewingkit` 0 in
+`registry-ids.txt`, jar sha1 `96862e5d…` / sha256 `918b3509…` with 176 entries).
+
+### Gate first (2026-12-18)
+
+- `licence-gate.py toolbelt` exit 0: `BSD-3-Clause status=ported -> dispatchable`.
+- `dispatch-gate.py toolbelt` exit 0: `OURS on main (status=ported): publish an Update, never an Add`.
+- Registry main head: `mods/toolbelt.toml` newest record **0.2.14**, sha256
+  `cef80497…3110` (GitHub mirror main, `baf3e061…`); **no open GitHub PR** for
+  toolbelt (`gh pr list --search toolbelt` empty) and **no open GitLab MR**
+  (project 89912220, `search=toolbelt` -> `[]`; that project's copy of the
+  entry is stale at 0.2.1/0.2.2 while the GitHub registry main carries 0.2.14).
+- Delivered package at gate: **77,811 B**, sha256 `a3448fc2…6dac4`, manifest 0.2.14.
+- Jar inventory re-derived: `ToolBelt-1.21.1-2.2.10.jar`, 176 entries, families
+  unchanged (belt/pouch items, `belt_via_sewing*`/`pouch_via_sewing`,
+  `BeltFinder*`/`ToolBeltLayer`/`IItemInBelt`/`RadialMenuScreen` classes).
+
+### Standing re-gate verdicts (all unchanged at 7ec3f5b)
+
+| Part | Verdict |
+|---|---|
+| wearing (equip/client readback) | `blocked(no worn-belt equip/client-readback surface at 7ec3f5b)` |
+| worn tick/renderer + `showBeltOnPlayers`/`beltItemScale` | `blocked(no worn-belt source)` |
+| radial-from-worn | `blocked(no client worn-belt readback)` |
+| pointer warp | `blocked(mod_screen_pointer_warp)` |
+| creative-tab readback | `blocked(no creative-tab content readback at 7ec3f5b)` |
+| hopper/item capability | `blocked(vanilla hopper does not compose into ITEM_ITEMS handler at 7ec3f5b; no in-tree pipe route composes either)` |
+| sewing-kit upgrades | `blocked(sewingkit not in registry)` |
+
+No TDD red was written: with no expressible behaviour at this pin there is
+nothing to test red-first; the gate evidence is the deliverable for those rows.
+
+### Hosted pipeline (Tier G, run 50299377603)
+
+`ROUTE_DECISION backend=groundbox kind=full run=50299377603
+runner_label=groundbox-2vcpu-ubuntu-2404` (GH 42 active >= 20; Sengi 33/8 and
+Groundbox 14/4 both over capacity -> lower utilization ratio Groundbox).
+Branch `test/github-actions-toolbelt` head `ce32856e`; run **50299377603**
+concluded **success**, jobs `ladder=success e2e=success`.
+
+- Ladder: `fmt EXIT:0`, unit **45 passed; 0 failed** `EXIT:0`,
+  `clippy EXIT:0`; package built x2 **byte-identical**
+  (`BUILD_CMP=identical`, both `a3448fc2…`), `check EXIT:0`, `fits EXIT:0`.
+- E2E default: `PASS` + **`EXIT:0`** (every family leg: storage/click paths,
+  menu, sneak extracts, swap, radial pick/cycle/insert, occupied display,
+  releaseToSwap, outside-bounds, clip, wedge/tiles, recipes, anvil 2->9,
+  tooltip, server config, dyed belt, control).
+- Inverted `SELFTEST=1`: **`FAIL` + `EXIT:1`** at the nocircles leg
+  (`FAIL: SELFTEST (selftest, must fail): the wedge pick traded slot 2
+  (observed held: 'minecraft:iron_axe'), the nocircles check is alive`).
+
+### Vision (hosted shots, read-open)
+
+The run exported 16 PNGs (`e2e-shots-50299377603`), mirrored to
+`../_shared/evidence/toolbelt/shots-50299377603/` with a sha256 manifest.
+All 16 were read-open and agree with their parsed legs (radial
+open/insert/empty-hand/display-empty, wedge vs tiles, outside/clip/release
+hovers, release hub, three tooltips, dyed vs plain belt); per-frame verdicts
+and hashes are in
+`../_shared/evidence/toolbelt-topup5/shots-verdicts-50299377603.txt`; the
+PNGs were deleted locally afterwards.
+
+Visual: screenshots read-open 16 frame(s), sha256 4eb680a272d7d04c35ad2c0b2dcfc48bcbe8f6475e9a3681689166a46dbdc369 (all 16 in ../_shared/evidence/toolbelt-topup5/shots-verdicts-50299377603.txt), verdict recorded (16/16 agree with their parsed legs), PNGs deleted
+
+CI: backend=groundbox (ROUTE_DECISION backend=groundbox kind=full run=50299377603 runner_label=groundbox-2vcpu-ubuntu-2404); single backend: no other backend tried
+
+### Package (unchanged)
+
+`toolbelt.hmod` **77,811 B**, sha256
+`a3448fc23e6da7394e8ae32205e934a9649ee8c70bdd48fa50652d982306dac4`, 38
+entries, no packed `Cargo.lock`, `made_for 7ec3f5b…`; the hosted x2 build was
+byte-identical and `gh-slice.sh mirror` re-deployed the verified artifact to
+`ports/toolbelt/toolbelt.hmod`. No version bump: nothing changed in the product.
+
+### Gates on the final tree
+
+`check-slice.py toolbelt --strict` exit 0; `check-e2e-logs.py toolbelt
+--strict` exit 0; `check-e2e-logs.py toolbelt-topup5 --strict` exit 0
+(3 logs); `check-skills.py --notes ports/toolbelt --strict` exit 0;
+`--vision`/`--ci` on this section and the report exit 0;
+`verify-sdk-package.py toolbelt` exit 0.
+
+No changelog: no version lands.
+
+## Top-up slice 6 (standing re-gates + hosted re-proof) — AUDIT CLOSE, no bump (0.2.14 stands, 2026-12-18)
+
+Skills: superpowers/using-superpowers,writing-plans,test-driven-development,systematic-debugging,verification-before-completion; BeautifulRust/rust-best-practices
+
+Pin `7ec3f5b46c2cd06bff377e8080bffef3e7edff19` + mixins `e59da909…`
+(unchanged; the manifest already names it, so no recut). Gate census:
+`../_shared/evidence/toolbelt-topup6/gate-grep.txt` (surface.json sha256
+`1bb50067…`, ctl docs `24eb49b2…`, `register_slot` 0, `warp` 0 outside
+`warped_forest`, `curio` 23 hits with no Curios slot registration,
+`sewingkit` 0 in `registry-ids.txt`, jar sha1 `96862e5d…` / sha256 `918b3509…`
+with 176 entries); gate log: `../_shared/evidence/toolbelt-topup6/gate.log`.
+
+### Gate first (2026-12-18)
+
+- `licence-gate.py toolbelt` exit 0: `BSD-3-Clause status=ported -> dispatchable`.
+- `dispatch-gate.py toolbelt` exit 0: `OURS on main (status=ported): publish an Update, never an Add`.
+- Registry main head: `mods/toolbelt.toml` newest record **0.2.14**, sha256
+  `cef80497…3110`; **no open GitHub PR** for toolbelt (`gh pr list --search toolbelt`
+  empty) and **no open GitLab MR** (project 89912220, `search=toolbelt` -> `[]`).
+- Delivered package at gate: **77,811 B**, sha256 `a3448fc2…6dac4`, manifest 0.2.14.
+- Jar inventory re-derived: `ToolBelt-1.21.1-2.2.10.jar`, 176 entries, families
+  unchanged (belt/pouch items, `belt_via_sewing*`/`pouch_via_sewing`,
+  `BeltFinder*`/`ToolBeltLayer`/`IItemInBelt`/`RadialMenuScreen` classes).
+
+### Standing re-gate verdicts (all unchanged at 7ec3f5b)
+
+| Part | Verdict |
+|---|---|
+| wearing (equip/client readback) | `blocked(no worn-belt equip/client-readback surface at 7ec3f5b)` |
+| worn tick/renderer + `showBeltOnPlayers`/`beltItemScale` | `blocked(no worn-belt source)` |
+| radial-from-worn | `blocked(no client worn-belt readback)` |
+| pointer warp | `blocked(mod_screen_pointer_warp)` |
+| creative-tab readback | `blocked(no creative-tab content readback at 7ec3f5b)` |
+| hopper/item capability | `blocked(vanilla hopper does not compose into ITEM_ITEMS handler at 7ec3f5b; no in-tree pipe route composes either)` |
+| sewing-kit upgrades | `blocked(sewingkit not in registry)` |
+
+No TDD red was written: with no expressible behaviour at this pin there is
+nothing to test red-first; the gate evidence is the deliverable for those rows.
+
+### Hosted pipeline (Tier G, run 50302925829)
+
+`ROUTE_DECISION backend=groundbox kind=full runner_label=groundbox-2vcpu-ubuntu-2404`
+(active 46 >= limit 20; Cloudflare ineligible (platform boundary);
+Sengi 40/8 and Groundbox 17/4 both over capacity -> lower utilization ratio
+Groundbox; GH core 76%). Branch `test/github-actions-toolbelt` head `755cc42e`;
+run **50302925829** concluded **success**, jobs `ladder=success e2e=success`.
+
+- Ladder: `fmt EXIT:0`, unit **45 passed; 0 failed** `EXIT:0`, `clippy EXIT:0`,
+  native-build `EXIT:0` (`native-7ec3f5b-7b6afa5ac094`); package built x2
+  **byte-identical** (`BUILD_CMP=identical`, both `a3448fc2…`), `check EXIT:0`,
+  `fits EXIT:0` (`7ec3f5b  made for`).
+- E2E default: `PASS` + **`EXIT:0`** (every family leg: storage/click paths,
+  menu, sneak extracts, swap, radial pick/cycle/insert, occupied display,
+  releaseToSwap, outside-bounds, clip, wedge/tiles, recipes, anvil 2->9,
+  tooltip, server config, dyed belt, control).
+- Inverted `SELFTEST=1`: **`FAIL` + `EXIT:1`** at the nocircles leg
+  (`FAIL: SELFTEST (selftest, must fail): the wedge pick traded slot 2
+  (observed held: 'minecraft:iron_axe'), the nocircles check is alive`).
+
+### Vision (hosted shots, read-open)
+
+The run exported 16 PNGs (`e2e-shots-50302925829`), mirrored to
+`../_shared/evidence/toolbelt/shots-50302925829/` with a sha256 manifest.
+All 16 were read-open and agree with their parsed legs (radial
+open/insert/empty-hand/display-empty, wedge vs tiles, outside/clip/release
+hovers, release hub, three tooltips, dyed vs plain belt); per-frame verdicts
+and hashes are in
+`../_shared/evidence/toolbelt-topup6/shots-verdicts-50302925829.txt`; the
+PNGs were deleted locally afterwards.
+
+Visual: screenshots read-open 16 frame(s), sha256 676d040a020c93574770ac99c300503812eef4d6c468b8caa35ee6119e6fcf5a (aggregate of all 16 frames, per-frame hashes in ../_shared/evidence/toolbelt-topup6/shots-verdicts-50302925829.txt), verdict recorded (16/16 agree with their parsed legs), PNGs deleted
+
+CI: backend=groundbox (ROUTE_DECISION backend=groundbox kind=full run=50302925829 runner_label=groundbox-2vcpu-ubuntu-2404); single backend: no other backend tried
+
+### Package (unchanged)
+
+`toolbelt.hmod` **77,811 B**, sha256
+`a3448fc23e6da7394e8ae32205e934a9649ee8c70bdd48fa50652d982306dac4`, 38
+entries, no packed `Cargo.lock`, `made_for 7ec3f5b…`; the hosted x2 build was
+byte-identical and `gh-slice.sh mirror` re-deployed the verified artifact to
+`ports/toolbelt/toolbelt.hmod`. No version bump: nothing changed in the product.
+
+### Gates on the final tree
+
+`check-slice.py toolbelt --strict` exit 0; `check-e2e-logs.py toolbelt
+--strict` exit 0; `check-e2e-logs.py toolbelt-topup6 --strict` exit 0
+(2 logs); `check-skills.py --notes ports/toolbelt --strict` exit 0;
+`--vision`/`--ci` on this section and the report exit 0;
+`verify-sdk-package.py toolbelt` exit 0.
+
+No changelog: no version lands.
+
+## Top-up slice 7 (standing re-gates + hosted re-proof) — AUDIT CLOSE, no bump (0.2.14 stands, 2026-12-18)
+
+Skills: superpowers/using-superpowers,writing-plans,test-driven-development,verification-before-completion; BeautifulRust/rust-best-practices
+
+Pin `7ec3f5b46c2cd06bff377e8080bffef3e7edff19` + mixins `e59da909…`
+(unchanged; the manifest already names it, so no recut). Gate census:
+`../_shared/evidence/toolbelt-topup7/gate-grep.txt` (surface.json sha256
+`1bb50067…`, ctl docs `24eb49b2…`, `register_slot` 0, `warp` 0 outside
+`warped_forest`, `curio` 23 hits with no Curios slot registration,
+`sewingkit` 0 in `registry-ids.txt`, jar sha1 `96862e5d…` / sha256
+`918b3509…` with 176 entries); gate log: `../_shared/evidence/toolbelt-topup7/gate.log`.
+
+### Gate first (2026-12-18)
+
+- `licence-gate.py toolbelt` exit 0: `BSD-3-Clause status=ported -> dispatchable`.
+- `dispatch-gate.py toolbelt` exit 0: `OURS on main (status=ported): publish an Update, never an Add`.
+- Registry main head: `mods/toolbelt.toml` newest record **0.2.14**, sha256
+  `cef80497…3110` (upstream main `a61981bd`); **no open GitHub PR** for
+  toolbelt (`gh pr list -R horizon-rust/horizon-mods --search toolbelt --state open`
+  -> `[]`) and no open GitLab MR (prior slice record, unchanged).
+- Delivered package at gate: **77,811 B**, sha256 `a3448fc2…6dac4`, manifest 0.2.14.
+- Jar inventory re-derived: `ToolBelt-1.21.1-2.2.10.jar`, 176 entries, families
+  unchanged (belt/pouch items, `BeltFinder*` own-slot/Curios/debug,
+  `ToolBeltLayer`, `IItemInBelt`, `RadialMenuScreen`).
+
+### Standing re-gate verdicts (all unchanged at 7ec3f5b)
+
+| Part | Verdict |
+|---|---|
+| wearing (equip/client readback) | `blocked(no worn-belt equip/client-readback surface at 7ec3f5b)` |
+| worn tick/renderer + `showBeltOnPlayers`/`beltItemScale` | `blocked(no worn-belt source)` |
+| radial-from-worn | `blocked(no client worn-belt readback)` |
+| pointer warp | `blocked(mod_screen_pointer_warp)` |
+| creative-tab readback | `blocked(no creative-tab content readback at 7ec3f5b)` |
+| hopper/item capability | `blocked(vanilla hopper does not compose into ITEM_ITEMS handler at 7ec3f5b; no in-tree pipe route composes either)` |
+| sewing-kit upgrades | `blocked(sewingkit not in registry)` |
+
+No TDD red was written: with no expressible behaviour at this pin there is
+nothing to test red-first; the gate evidence is the deliverable for those rows.
+
+### Hosted pipeline (Tier G re-proof, run 50389755625)
+
+The routed first dispatch (groundbox, run 50306352813, `ROUTE_DECISION
+backend=groundbox kind=full runner_label=groundbox-2vcpu-ubuntu-2404`) sat
+queued with no runner for ~9 h and was cancelled; the re-dispatch ran on
+GitHub-hosted `ubuntu-24.04` (run 50389755625, branch
+`test/github-actions-toolbelt` head `048bf5b6`) and concluded **success**,
+jobs `ladder=success e2e=success`.
+
+- Ladder: `fmt EXIT:0`, unit **45 passed; 0 failed** `EXIT:0`, `clippy EXIT:0`;
+  package built x2 **byte-identical** (`BUILD1_SHA256=BUILD2_SHA256=a3448fc2…`),
+  `check EXIT:0`, `fits EXIT:0` (`7ec3f5b  made for`).
+- E2E default: `PASS` + **`EXIT:0`** (storage/click paths, menu, sneak
+  extracts, swap, radial pick/cycle/insert, occupied display, releaseToSwap,
+  outside-bounds, clip, wedge/tiles, recipes, anvil 2->9, tooltip, server
+  config, dyed belt, control leg).
+- Inverted `SELFTEST=1`: **`FAIL` + `EXIT:1`** at the nocircles leg
+  (`FAIL: SELFTEST (selftest, must fail): the wedge pick traded slot 2
+  (observed held: 'minecraft:iron_axe'), the nocircles check is alive`).
+- Mirror: `../_shared/evidence/github-actions-probes/toolbelt/run-50389755625/`;
+  e2e logs copied to `../_shared/evidence/toolbelt-topup7/` (3 logs, strict green).
+
+### Vision (hosted shots, read-open)
+
+The run exported 16 PNGs (`e2e-shots-50389755625`), mirrored to
+`../_shared/evidence/toolbelt/shots-50389755625/` with a sha256 manifest.
+All 16 were read-open and agree with their parsed legs (radial
+open/insert/empty-hand/display-empty, wedge vs tiles, outside/clip/release
+hovers, release hub, three tooltips, dyed vs plain belt); per-frame verdicts
+and hashes are in `../_shared/evidence/toolbelt-topup7/shots-verdicts-50389755625.txt`;
+the PNGs were deleted locally afterwards.
+
+Visual: screenshots read-open 16 frame(s), sha256 ab80ae9e37eb8b5d38943d86b9d146aa8329b4dc3605c08c53cf33b23caead5e (aggregate of the 16 frames, per-frame hashes in ../_shared/evidence/toolbelt-topup7/shots-verdicts-50389755625.txt), verdict recorded (16/16 agree with their parsed legs), PNGs deleted
+
+CI: backend=github (run 50389755625, manual workflow_dispatch runner_label=ubuntu-24.04 on test/github-actions-toolbelt @048bf5b6); first tried groundbox -> failed: run 50306352813 stayed queued ~9 h with no runner assigned, cancelled; fallback github
+
+### Package (unchanged)
+
+`toolbelt.hmod` **77,811 B**, sha256
+`a3448fc23e6da7394e8ae32205e934a9649ee8c70bdd48fa50652d982306dac4`, 38
+entries, no packed `Cargo.lock`, `made_for 7ec3f5b…`; the hosted x2 build was
+byte-identical and `gh-slice.sh mirror` re-deployed the verified artifact to
+`ports/toolbelt/toolbelt.hmod`. No version bump: nothing changed in the product.
+
+### Gates on the final tree
+
+`check-slice.py toolbelt --strict` exit 0; `check-e2e-logs.py toolbelt
+--strict` exit 0; `check-e2e-logs.py toolbelt-topup7 --strict` exit 0
+(3 logs); `check-skills.py --notes ports/toolbelt --strict` exit 0;
+`--vision`/`--ci` on this section and the report exit 0;
+`verify-sdk-package.py toolbelt` exit 0.
+
+No changelog: no version lands.
+
+## Top-up slice 8 (standing re-gates + hosted re-proof) — AUDIT CLOSE, no bump (0.2.14 stands, 2026-12-19)
+
+Skills: superpowers/using-superpowers,writing-plans,test-driven-development,verification-before-completion; BeautifulRust/rust-best-practices
+
+Pin `7ec3f5b46c2cd06bff377e8080bffef3e7edff19` + mixins `e59da909…`
+(unchanged; the manifest already names it, so no recut). Gate census:
+`../_shared/evidence/toolbelt-topup8/gate-grep.txt` (surface.json sha256
+`1bb50067…`, ctl docs `24eb49b2…`, `register_slot` 0, `warp` 0 outside
+`warped_forest`, `curio` 23 hits with no Curios slot registration,
+`sewingkit` 0 in `registry-ids.txt`, jar sha1 `96862e5d…` / sha256 `918b3509…`
+with 176 entries); gate log: `../_shared/evidence/toolbelt-topup8/gate.log`.
+
+### Gate first (2026-12-18 UTC)
+
+- `licence-gate.py toolbelt` exit 0: `BSD-3-Clause status=ported -> dispatchable`.
+- `dispatch-gate.py toolbelt` exit 0: `OURS on main (status=ported): publish an Update, never an Add`.
+- Registry main head: `mods/toolbelt.toml` newest record **0.2.14**, sha256
+  `cef80497…3110`; **no open GitHub PR** for toolbelt
+  (`gh pr list -R horizon-rust/horizon-mods --search toolbelt --state open` -> `[]`)
+  and **no open GitLab MR** (project 89912220, `search=toolbelt&state=opened` -> `[]`).
+- Delivered package at gate: **77,811 B**, sha256 `a3448fc2…6dac4`, manifest 0.2.14.
+- Jar inventory re-derived: `ToolBelt-1.21.1-2.2.10.jar`, 176 entries, families
+  unchanged (belt/pouch items, `BeltFinder*` own-slot/Curios/debug,
+  `ToolBeltLayer`, `IItemInBelt`, `RadialMenuScreen`).
+
+### Standing re-gate verdicts (all unchanged at 7ec3f5b)
+
+| Part | Verdict |
+|---|---|
+| wearing (equip/client readback) | `blocked(no worn-belt equip/client-readback surface at 7ec3f5b)` |
+| worn tick/renderer + `showBeltOnPlayers`/`beltItemScale` | `blocked(no worn-belt source)` |
+| radial-from-worn | `blocked(no client worn-belt readback)` |
+| pointer warp | `blocked(mod_screen_pointer_warp)` |
+| creative-tab readback | `blocked(no creative-tab content readback at 7ec3f5b)` |
+| hopper/item capability | `blocked(vanilla hopper does not compose into ITEM_ITEMS handler at 7ec3f5b; no in-tree pipe route composes either)` |
+| sewing-kit upgrades | `blocked(sewingkit not in registry)` |
+
+No TDD red was written: with no expressible behaviour at this pin there is
+nothing to test red-first; the gate evidence is the deliverable for those rows.
+
+### Hosted pipeline (Tier G re-proof, run 50395356852)
+
+`ROUTE_DECISION backend=groundbox kind=full runner_label=groundbox-2vcpu-ubuntu-2404`
+(dispatch-time queue: GH active 18/20, Sengi 6/8, Groundbox 1/4 -> Groundbox the
+lowest utilisation; `ROUTE_ADMISSION backend=groundbox allowed=yes`). Unlike
+top-up 7's 9-hour groundbox stall, the runner picked this run up immediately
+(`queued_s=0`). Branch `test/github-actions-toolbelt` head `c8a3973`; run
+**50395356852** concluded **success**, jobs `ladder=success e2e=success`.
+
+- Ladder: `fmt EXIT:0`; unit **45 passed; 0 failed** `EXIT:0`; `clippy EXIT:0`;
+  native-build `EXIT:0` (`native-7ec3f5b-7b6afa5ac094`); package built x2
+  **byte-identical** (`BUILD_CMP=identical`,
+  `BUILD1_SHA256=BUILD2_SHA256=a3448fc2…`), `check EXIT:0`,
+  `fits EXIT:0` (`7ec3f5b  made for`).
+- E2E default: `PASS` + **`EXIT:0`** (storage/click paths, menu, sneak
+  extracts, swap, radial pick/cycle/insert, occupied display, releaseToSwap,
+  outside-bounds, clip, wedge/tiles, recipes, anvil 2->9, tooltip, server
+  config, dyed belt, control leg).
+- Inverted `SELFTEST=1`: **`FAIL` + `EXIT:1`** at the nocircles leg
+  (`FAIL: SELFTEST (selftest, must fail): the wedge pick traded slot 2
+  (observed held: 'minecraft:iron_axe'), the nocircles check is alive`).
+- Mirror: `../_shared/evidence/github-actions-probes/toolbelt/run-50395356852/`;
+  e2e logs copied to `../_shared/evidence/toolbelt-topup8/` (3 logs, strict green).
+
+### Vision (hosted shots, read-open)
+
+The run exported 16 PNGs (`e2e-shots-50395356852`), mirrored to
+`../_shared/evidence/toolbelt/shots-50395356852/` with a sha256 manifest.
+All 16 were read-open and agree with their parsed legs (radial
+open/insert/empty-hand/display-empty, wedge vs tiles, outside default/hover,
+release hover/hub, clip hover, three tooltips, dyed vs plain belt);
+per-frame verdicts and hashes are in
+`../_shared/evidence/toolbelt-topup8/shots-verdicts-50395356852.txt`; the
+PNGs were deleted locally afterwards.
+
+Visual: screenshots read-open 16 frame(s), sha256 98405cd0b74ffb523ee81f48a6e931bfe442a06e042f46de176ab60985fa5626 (aggregate of the 16 frames, per-frame hashes in ../_shared/evidence/toolbelt-topup8/shots-verdicts-50395356852.txt), verdict recorded (16/16 agree with their parsed legs), PNGs deleted
+
+CI: backend=groundbox (ROUTE_DECISION backend=groundbox kind=full runner_label=groundbox-2vcpu-ubuntu-2404 run=50395356852); single backend: no other backend tried
+
+### Package (unchanged)
+
+`toolbelt.hmod` **77,811 B**, sha256
+`a3448fc23e6da7394e8ae32205e934a9649ee8c70bdd48fa50652d982306dac4`, 38
+entries, no packed `Cargo.lock`, `made_for 7ec3f5b…`; the hosted x2 build was
+byte-identical and `gh-slice.sh mirror` re-deployed the verified artifact to
+`ports/toolbelt/toolbelt.hmod`. No version bump: nothing changed in the product.
+
+### Gates on the final tree
+
+`check-slice.py toolbelt --strict` exit 0; `check-e2e-logs.py toolbelt
+--strict` exit 0; `check-e2e-logs.py toolbelt-topup8 --strict` exit 0
+(3 logs); `check-skills.py --notes ports/toolbelt --strict` exit 0;
+`--vision`/`--ci` on this section and the report exit 0;
+`verify-sdk-package.py toolbelt` exit 0.
+
+No changelog: no version lands.
+
+## Top-up slice 9 (standing re-gates + hosted re-proof) — AUDIT CLOSE, no bump (0.2.14 stands, 2026-12-19)
+
+Skills: superpowers/using-superpowers,writing-plans,test-driven-development,systematic-debugging,verification-before-completion; BeautifulRust/rust-best-practices
+
+Pin `7ec3f5b46c2cd06bff377e8080bffef3e7edff19` + mixins `e59da909…`
+(unchanged; the manifest already names it, so no recut). Gate census:
+`../_shared/evidence/toolbelt-topup9/gate-grep.txt` (surface.json sha256
+`1bb50067…`, ctl docs `24eb49b2…`, `register_slot` 0, `warp` 0 outside
+`warped_forest`, `curio` 23 hits with no Curios slot registration,
+`sewingkit` 0 in `registry-ids.txt`, jar sha1 `96862e5d…` / sha256
+`918b3509…` with 176 entries); gate log:
+`../_shared/evidence/toolbelt-topup9/gate.log`.
+
+### Gate first (2026-12-19)
+
+- `licence-gate.py toolbelt` exit 0: `BSD-3-Clause status=ported -> dispatchable`.
+- `dispatch-gate.py toolbelt` exit 0: `OURS on main (status=ported): publish an Update, never an Add`.
+- Registry main head: `mods/toolbelt.toml` newest record **0.2.14**, sha256
+  `cef80497…3110`; **no open GitHub PR** for toolbelt
+  (`gh pr list -R horizon-rust/horizon-mods --search toolbelt --state open` -> `[]`).
+- Delivered package at gate: **77,811 B**, sha256 `a3448fc2…6dac4`, manifest 0.2.14.
+- Jar inventory re-derived: `ToolBelt-1.21.1-2.2.10.jar`, 176 entries, families
+  unchanged (belt/pouch items, `BeltFinder*` own-slot/Curios/debug,
+  `ToolBeltLayer`, `IItemInBelt`, `RadialMenuScreen`).
+- Next version 0.2.15 unused (main head 0.2.14, no open PR/MR).
+
+### Standing re-gate verdicts (all unchanged at 7ec3f5b)
+
+| Part | Verdict |
+|---|---|
+| wearing (equip/client readback) | `blocked(no worn-belt equip/client-readback surface at 7ec3f5b)` |
+| worn tick/renderer + `showBeltOnPlayers`/`beltItemScale` | `blocked(no worn-belt source)` |
+| radial-from-worn | `blocked(no client worn-belt readback)` |
+| pointer warp | `blocked(mod_screen_pointer_warp)` |
+| creative-tab readback | `blocked(no creative-tab content readback at 7ec3f5b)` |
+| hopper/item capability | `blocked(vanilla hopper does not compose into ITEM_ITEMS handler at 7ec3f5b; no in-tree pipe route composes either)` |
+| sewing-kit upgrades | `blocked(sewingkit not in registry)` |
+
+No TDD red was written: with no expressible behaviour at this pin there is
+nothing to test red-first; the gate evidence is the deliverable for those rows.
+
+### Hosted pipeline (Tier G re-proof, run 50402945533)
+
+`ROUTE_DECISION backend=github kind=full runner_label=ubuntu-24.04`
+(dispatch-time queue: GH active 15/20, GH core 88% -> GitHub primary;
+Cloudflare is platform-ineligible for a slice, Sengi/Groundbox not needed).
+`ROUTE_ADMISSION backend=github allowed=yes reason=github-ok`. Branch
+`test/github-actions-toolbelt` head `cbc0c44e`; run **50402945533** concluded
+**success**, jobs `ladder=success e2e=success`.
+
+- Ladder: `fmt EXIT:0`; unit **45 passed; 0 failed** `EXIT:0`; `clippy EXIT:0`;
+  native-build `EXIT:0`; package built x2 **byte-identical**
+  (`BUILD_CMP=identical`, `BUILD1_SHA256=BUILD2_SHA256=a3448fc2…`), `check
+  EXIT:0`, `fits EXIT:0` (`7ec3f5b  made for`).
+- E2E default: `PASS` + **`EXIT:0`** (storage/click paths, menu, sneak extracts,
+  swap, radial pick/cycle/insert, occupied display, releaseToSwap,
+  outside-bounds, clip, wedge/tiles, recipes, anvil 2->9, tooltip, server
+  config, dyed belt, control leg).
+- Inverted `SELFTEST=1`: **`FAIL` + `EXIT:1`** at the nocircles leg
+  (`FAIL: SELFTEST (selftest, must fail): the wedge pick traded slot 2
+  (observed held: 'minecraft:iron_axe'), the nocircles check is alive`).
+- Mirror: `../_shared/evidence/github-actions-probes/toolbelt/run-50402945533/`;
+  e2e logs copied to `../_shared/evidence/toolbelt-topup9/` (3 logs, strict green).
+
+### Vision (hosted shots, read-open)
+
+The run exported 16 PNGs (`e2e-shots-50402945533`), mirrored to
+`../_shared/evidence/toolbelt/shots-50402945533/` with a sha256 manifest.
+All 16 were read-open and agree with their parsed legs (radial
+open/insert/empty-hand/display-empty, wedge vs tiles, outside default/hover,
+release hover/hub, clip hover, three tooltips, dyed vs plain belt);
+per-frame verdicts and hashes are in
+`../_shared/evidence/toolbelt-topup9/shots-verdicts-50402945533.txt`; the
+PNGs were deleted locally afterwards.
+
+Visual: screenshots read-open 16 frame(s), sha256 1b25bd9352cdbbfdf4b2ed24cf1f89aad4a57a2a18cf9090d06d26354ffd23fe (aggregate of the 16 frame hashes, per-frame hashes in ../_shared/evidence/toolbelt-topup9/shots-verdicts-50402945533.txt), verdict recorded (16/16 agree with their parsed legs), PNGs deleted
+
+CI: backend=github (ROUTE_DECISION backend=github kind=full runner_label=ubuntu-24.04 run=50402945533); single backend: no other backend tried
+
+### Package (unchanged)
+
+`toolbelt.hmod` **77,811 B**, sha256
+`a3448fc23e6da7394e8ae32205e934a9649ee8c70bdd48fa50652d982306dac4`, 38
+entries, no packed `Cargo.lock`, `made_for 7ec3f5b…`; the hosted x2 build was
+byte-identical and `gh-slice.sh mirror` re-deployed the verified artifact to
+`ports/toolbelt/toolbelt.hmod`. No version bump: nothing changed in the product.
+
+No changelog: no version lands.
+
+## Top-up slice 10 (standing re-gates + hosted re-proof) — AUDIT CLOSE, no bump (0.2.14 stands, 2026-12-19)
+
+Skills: superpowers/using-superpowers,writing-plans,test-driven-development,systematic-debugging,verification-before-completion; BeautifulRust/rust-best-practices
+
+Pin `7ec3f5b46c2cd06bff377e8080bffef3e7edff19` + mixins `e59da909…`
+(unchanged; the manifest already names it, so no recut). Gate census:
+`../_shared/evidence/toolbelt-topup10/gate-grep.txt` (surface.json sha256
+`1bb50067…`, ctl docs `24eb49b2…`, `register_slot` 0, `warp` 0 outside
+`warped_forest`, `curio` 23 hits with no Curios slot registration,
+`sewingkit` 0 in `registry-ids.txt`, jar sha1 `96862e5d…` / sha256 `918b3509…`
+with 176 entries); gate log: `../_shared/evidence/toolbelt-topup10/gate.log`.
+
+### Gate first (2026-12-18T23:10Z / 2026-12-19 local)
+
+- `licence-gate.py toolbelt` exit 0: `BSD-3-Clause status=ported -> dispatchable`.
+- `dispatch-gate.py toolbelt` exit 0: `OURS on main (status=ported): publish an Update, never an Add`.
+- Registry main head: `mods/toolbelt.toml` newest record **0.2.14** (package
+  sha256 `cef80497…3110`; the entry file itself sha256 `ce41150f…18bb`);
+  **no open GitHub PR** for toolbelt
+  (`gh pr list -R horizon-rust/horizon-mods --search toolbelt --state open` -> `[]`).
+- Delivered package at gate: **77,811 B**, sha256 `a3448fc2…6dac4`, manifest 0.2.14.
+- Jar inventory re-derived: `ToolBelt-1.21.1-2.2.10.jar`, 176 entries, families
+  unchanged (belt/pouch items, `BeltFinder*` own-slot/Curios/debug,
+  `ToolBeltLayer`, `IItemInBelt`, `RadialMenuScreen`).
+- Next version 0.2.15 unused (main head 0.2.14, no open PR).
+
+### Standing re-gate verdicts (all unchanged at 7ec3f5b)
+
+| Part | Verdict |
+|---|---|
+| wearing (equip/client readback) | `blocked(no worn-belt equip/client-readback surface at 7ec3f5b)` |
+| worn tick/renderer + `showBeltOnPlayers`/`beltItemScale` | `blocked(no worn-belt source)` |
+| radial-from-worn | `blocked(no client worn-belt readback)` |
+| pointer warp | `blocked(mod_screen_pointer_warp)` |
+| creative-tab readback | `blocked(no creative-tab content readback at 7ec3f5b)` |
+| hopper/item capability | `blocked(vanilla hopper does not compose into ITEM_ITEMS handler at 7ec3f5b; no in-tree pipe route composes either)` |
+| sewing-kit upgrades | `blocked(sewingkit not in registry)` |
+
+No TDD red was written: with no expressible behaviour at this pin there is
+nothing to test red-first; the gate evidence is the deliverable for those rows.
+
+### Hosted pipeline (Tier G re-proof, run 50408388116)
+
+`ROUTE_DECISION backend=github kind=full runner_label=ubuntu-24.04 run=50408388116`
+(GH active 13/20 at dispatch, GH core 94% -> GitHub primary; Cloudflare is
+platform-ineligible for a slice; Sengi/Groundbox not needed).
+`ROUTE_ADMISSION backend=github allowed=yes reason=github-ok`. Branch
+`test/github-actions-toolbelt` head `e5964df6` (this tree's exact bytes);
+run **50408388116** concluded **success**, jobs `ladder=success e2e=success`.
+
+- Ladder: `fmt EXIT:0`; unit **45 passed; 0 failed** `EXIT:0`; `clippy EXIT:0`;
+  native-build `EXIT:0` (`native-7ec3f5b-7b6afa5ac094`); package built x2
+  **byte-identical** (`BUILD_CMP=identical`,
+  `BUILD1_SHA256=BUILD2_SHA256=a3448fc2…`), `check EXIT:0`, `fits EXIT:0`.
+- E2E default: `PASS` + **`EXIT:0`** (storage/click paths, menu, sneak
+  extracts, swap, radial pick/cycle/insert, occupied display, releaseToSwap,
+  outside-bounds, clip, wedge/tiles, recipes, anvil 2->9, tooltip, server
+  config, dyed belt, control leg).
+- Inverted `SELFTEST=1`: **`FAIL` + `EXIT:1`** at the nocircles leg
+  (`FAIL: SELFTEST (selftest, must fail): the wedge pick traded slot 2
+  (observed held: 'minecraft:iron_axe'), the nocircles check is alive`).
+- Mirror: `../_shared/evidence/github-actions-probes/toolbelt/run-50408388116/`;
+  e2e logs copied to `../_shared/evidence/toolbelt-topup10/` (3 logs).
+
+### Vision (hosted shots, read-open)
+
+The run exported 16 PNGs (`e2e-shots-50408388116`), mirrored to
+`../_shared/evidence/toolbelt/shots-50408388116/` with a sha256 manifest.
+All 16 were read-open and agree with their parsed legs (radial
+open/insert/empty-hand/display-empty, wedge vs tiles, outside default/hover,
+release hover/hub, clip hover, three tooltips, dyed vs plain belt);
+per-frame verdicts and hashes are in
+`../_shared/evidence/toolbelt-topup10/shots-verdicts-50408388116.txt`; the
+PNGs were deleted locally afterwards.
+
+Visual: screenshots read-open 16 frame(s), sha256 a1ff01fbba5f35c7b5fef99babc951719c7db6e4485671a2b04e4c677d5873ba (aggregate of the 16 frame hashes, per-frame hashes in ../_shared/evidence/toolbelt-topup10/shots-verdicts-50408388116.txt), verdict recorded (16/16 agree with their parsed legs), PNGs deleted
+
+CI: backend=github (ROUTE_DECISION backend=github kind=full runner_label=ubuntu-24.04 run=50408388116); single backend: no other backend tried
+
+### Package (unchanged)
+
+`toolbelt.hmod` **77,811 B**, sha256
+`a3448fc23e6da7394e8ae32205e934a9649ee8c70bdd48fa50652d982306dac4`, 38
+entries, no packed `Cargo.lock`, `made_for 7ec3f5b…`; the hosted x2 build was
+byte-identical and `gh-slice.sh mirror` re-deployed the verified artifact to
+`ports/toolbelt/toolbelt.hmod`. No version bump: nothing changed in the product.
+
+### Gates on the final tree
+
+`check-slice.py toolbelt --strict` exit 0; `check-e2e-logs.py toolbelt
+--strict` exit 0; `check-e2e-logs.py toolbelt-topup10 --strict` exit 0
+(3 logs); `check-skills.py --notes ports/toolbelt --strict` exit 0;
+`--vision`/`--ci` on this section and the report exit 0;
+`verify-sdk-package.py toolbelt` exit 0.
+
+Cleanup: no local build artefact was created (hosted only); the 16 mirrored
+screenshot PNGs were deleted after the verdicts and hashes were recorded.
+`gh-slice.sh prepare`'s clone under /tmp/opencode was removed on exit.
+
+No changelog: no version lands.
+
+## Top-up slice 11 (standing re-gates + hosted re-proof) — AUDIT CLOSE, no bump (0.2.14 stands, 2026-12-19)
+
+Skills: superpowers/using-superpowers,writing-plans,test-driven-development,systematic-debugging,verification-before-completion; BeautifulRust/rust-best-practices
+
+Pin `7ec3f5b46c2cd06bff377e8080bffef3e7edff19` + mixins `e59da909…`
+(unchanged; the manifest already names it, so no recut). Gate census:
+`../_shared/evidence/toolbelt-topup11/gate-grep.txt` (surface.json sha256
+`1bb50067…`, ctl docs `24eb49b2…`, `register_slot` 0, `warp` 0 outside
+`warped_forest`, `curio` 23 hits with no Curios slot registration,
+`sewingkit` 0 in `registry-ids.txt`, jar sha1 `96862e5d…` / sha256
+`918b3509…` with 176 entries); gate log:
+`../_shared/evidence/toolbelt-topup11/gate.log`.
+
+### Gate first (2026-12-19T00:06Z / 2026-12-19 local)
+
+- `licence-gate.py toolbelt` exit 0: `BSD-3-Clause status=ported -> dispatchable`.
+- `dispatch-gate.py toolbelt` exit 0: `OURS on main (status=ported): publish an Update, never an Add`.
+- Registry main head: `mods/toolbelt.toml` newest record **0.2.14** (package
+  sha256 `cef80497…3110`; the entry file itself sha256 `ce41150f…18bb`);
+  **no open GitHub PR** for toolbelt
+  (`gh pr list -R horizon-rust/horizon-mods --search toolbelt --state open` -> `[]`).
+- Delivered package at gate: **77,811 B**, sha256 `a3448fc2…6dac4`, manifest 0.2.14.
+- Jar inventory re-derived: `ToolBelt-1.21.1-2.2.10.jar`, 176 entries, families
+  unchanged (belt/pouch items, `BeltFinder*` own-slot/Curios/debug,
+  `ToolBeltLayer`, `IItemInBelt`, `RadialMenuScreen`).
+- Next version 0.2.15 unused (main head 0.2.14, no open PR).
+
+### Standing re-gate verdicts (all unchanged at 7ec3f5b)
+
+| Part | Verdict |
+|---|---|
+| wearing (equip/client readback) | `blocked(no worn-belt equip/client-readback surface at 7ec3f5b)` |
+| worn tick/renderer + `showBeltOnPlayers`/`beltItemScale` | `blocked(no worn-belt source)` |
+| radial-from-worn | `blocked(no client worn-belt readback)` |
+| pointer warp | `blocked(mod_screen_pointer_warp)` |
+| creative-tab readback | `blocked(no creative-tab content readback at 7ec3f5b)` |
+| hopper/item capability | `blocked(vanilla hopper does not compose into ITEM_ITEMS handler at 7ec3f5b; no in-tree pipe route composes either)` |
+| sewing-kit upgrades | `blocked(sewingkit not in registry)` |
+
+No TDD red was written: with no expressible behaviour at this pin there is
+nothing to test red-first; the gate evidence is the deliverable for those rows.
+
+### Hosted pipeline (Tier G re-proof, run 50415622195)
+
+`ROUTE_DECISION backend=github kind=full runner_label=ubuntu-24.04`
+(dispatch-time queue: GH active 16/20, GH core 97% -> GitHub primary;
+Cloudflare is platform-ineligible for a slice, Sengi/Groundbox not needed).
+`ROUTE_ADMISSION backend=github allowed=yes reason=github-ok`. Branch
+`test/github-actions-toolbelt` head `bf3aa1be` (this tree's exact bytes);
+run **50415622195** concluded **success**, jobs `ladder=success e2e=success`
+(810 s).
+
+- Ladder: `fmt EXIT:0`; unit **45 passed; 0 failed** `EXIT:0`; `clippy EXIT:0`;
+  native-build `EXIT:0` (`native-7ec3f5b-7b6afa5ac094`); package built x2
+  **byte-identical** (`BUILD_CMP=identical`,
+  `BUILD1_SHA256=BUILD2_SHA256=a3448fc2…`), `check EXIT:0`, `fits EXIT:0`
+  (`7ec3f5b  made for`).
+- E2E default: `PASS` + **`EXIT:0`** (storage/click paths, menu, sneak
+  extracts, swap, radial pick/cycle/insert, occupied display, releaseToSwap,
+  outside-bounds, clip, wedge/tiles, recipes, anvil 2->9, tooltip, server
+  config, dyed belt, control leg).
+- Inverted `SELFTEST=1`: **`FAIL` + `EXIT:1`** at the nocircles leg
+  (`FAIL: SELFTEST (selftest, must fail): the wedge pick traded slot 2
+  (observed held: 'minecraft:iron_axe'), the nocircles check is alive`).
+- Mirror: `../_shared/evidence/github-actions-probes/toolbelt/run-50415622195/`;
+  e2e logs copied to `../_shared/evidence/toolbelt-topup11/` (3 logs, strict green).
+
+### Vision (hosted shots, read-open)
+
+The run exported 16 PNGs (`e2e-shots-50415622195`), mirrored to
+`../_shared/evidence/toolbelt/shots-50415622195/` with a sha256 manifest.
+All 16 were read-open and agree with their parsed legs (radial
+open/insert/empty-hand/display-empty, wedge vs tiles, outside default/hover,
+release hover/hub, clip hover, three tooltips, dyed vs plain belt);
+per-frame verdicts and hashes are in
+`../_shared/evidence/toolbelt-topup11/shots-verdicts-50415622195.txt`; the
+PNGs were deleted locally afterwards.
+
+Visual: screenshots read-open 16 frame(s), sha256 115d2ed60d8bff3f45f6bc895557f2acca1442a55440abd956b3b5259581a930 (aggregate of the 16 frame hashes, per-frame hashes in ../_shared/evidence/toolbelt-topup11/shots-verdicts-50415622195.txt), verdict recorded (16/16 agree with their parsed legs), PNGs deleted
+
+CI: backend=github (ROUTE_DECISION backend=github kind=full runner_label=ubuntu-24.04 run=50415622195); single backend: no other backend tried
+
+### Package (unchanged)
+
+`toolbelt.hmod` **77,811 B**, sha256
+`a3448fc23e6da7394e8ae32205e934a9649ee8c70bdd48fa50652d982306dac4`, 38
+entries, no packed `Cargo.lock`, `made_for 7ec3f5b…`; the hosted x2 build was
+byte-identical and `gh-slice.sh mirror` re-deployed the verified artifact to
+`ports/toolbelt/toolbelt.hmod`. No version bump: nothing changed in the product.
+
+### Gates on the final tree
+
+`check-slice.py toolbelt --strict` exit 0; `check-e2e-logs.py toolbelt
+--strict` exit 0; `check-e2e-logs.py toolbelt-topup11 --strict` exit 0
+(3 logs); `check-skills.py --notes ports/toolbelt --strict` exit 0;
+`--vision`/`--ci` on this section and the report exit 0;
+`verify-sdk-package.py toolbelt` exit 0.
+
+Cleanup: no local build artefact was created (hosted only); the 16 mirrored
+screenshot PNGs were deleted after the verdicts and hashes were recorded.
+`gh-slice.sh prepare`'s clone under /tmp/opencode was removed on exit.
+
+No changelog: no version lands.
+
+## Top-up slice 12 (standing re-gates + hosted re-proof) — AUDIT CLOSE, no bump (0.2.14 stands, 2026-12-19)
+
+Skills: superpowers/using-superpowers,writing-plans,test-driven-development,systematic-debugging,verification-before-completion; BeautifulRust/rust-best-practices
+
+Pin `7ec3f5b46c2cd06bff377e8080bffef3e7edff19` + mixins `e59da909…`
+(unchanged; the manifest already names it, so no recut). Gate census:
+`../_shared/evidence/toolbelt-topup12/gate-grep.txt` (surface.json sha256
+`1bb50067…`, ctl docs `24eb49b2…`, `register_slot` 0, `warp` 0 outside
+`warped_forest`, `curio` 23 hits with no Curios slot registration,
+`sewingkit` 0 in `registry-ids.txt`, jar sha1 `96862e5d…` / sha256
+`918b3509…` with 176 entries); gate log:
+`../_shared/evidence/toolbelt-topup12/gate.log`.
+
+### Gate first (2026-12-19T03:33Z)
+
+- `licence-gate.py toolbelt` exit 0: `BSD-3-Clause status=ported -> dispatchable`.
+- `dispatch-gate.py toolbelt` exit 0: `OURS on main (status=ported): publish an Update, never an Add`.
+- Registry main head: `mods/toolbelt.toml` newest record **0.2.14** (package
+  sha256 `cef80497…3109bd`; entry file blob sha `baf3e061…`); **no open GitHub
+  PR** for toolbelt (`gh pr list -R horizon-rust/horizon-mods --search toolbelt
+  --state open` -> `[]`).
+- Delivered package at gate: **77,811 B**, sha256 `a3448fc2…6dac4`, manifest 0.2.14.
+- Jar inventory re-derived: `ToolBelt-1.21.1-2.2.10.jar`, 176 entries, families
+  unchanged (belt/pouch items, `BeltFinder` own-slot/Curios/debug,
+  `ToolBeltLayer`, `IItemInBelt`, `RadialMenuScreen`).
+- Next version 0.2.15 unused (main head 0.2.14, no open PR).
+- Live owner check: the OpenCode job list held exactly one toolbelt job (this slice).
+
+### Standing re-gate verdicts (all unchanged at 7ec3f5b)
+
+| Part | Verdict |
+|---|---|
+| wearing (equip/client readback) | `blocked(no worn-belt equip/client-readback surface at 7ec3f5b)` |
+| worn tick/renderer + `showBeltOnPlayers`/`beltItemScale` | `blocked(no worn-belt source)` |
+| radial-from-worn | `blocked(no client worn-belt readback)` |
+| pointer warp | `blocked(mod_screen_pointer_warp)` |
+| creative-tab readback | `blocked(no creative-tab content readback at 7ec3f5b)` |
+| hopper/item capability | `blocked(vanilla hopper does not compose into ITEM_ITEMS handler at 7ec3f5b; no in-tree pipe route composes either)` |
+| sewing-kit upgrades | `blocked(sewingkit not in registry)` |
+
+No TDD red was written: with no expressible behaviour at this pin there is
+nothing to test red-first; the gate evidence is the deliverable for those rows.
+
+### Hosted pipeline (Tier G re-proof, run 50438281421)
+
+`ROUTE_DECISION backend=github kind=full runner_label=ubuntu-24.04`. The first
+dispatch was admission-refused (`queue-backlog`: running 16/20, queued 29 >= 20);
+a forced CircleCI overflow then failed (`HTTP 403` from the CircleCI pipeline
+dispatch), so the queue order's last resort was taken: a GitHub queued run with
+`GHSLICE_ADMISSION_BYPASS=1` (`ROUTE_ADMISSION backend=github allowed=yes
+reason=queue-backlog-bypassed`). Branch `test/github-actions-toolbelt` head
+`2b2af752` (this tree's exact bytes); run **50438281421** concluded **success**
+(created 03:33:33Z, completed 04:56:58Z), jobs `ladder=success e2e=success`.
+
+- Ladder: `fmt EXIT:0`; unit **45 passed; 0 failed** `EXIT:0`; `clippy EXIT:0`;
+  native-build `EXIT:0` (`native-7ec3f5b-7b6afa5ac094`); package built x2
+  **byte-identical** (`BUILD_CMP=identical`,
+  `BUILD1_SHA256=BUILD2_SHA256=a3448fc2…`), `check EXIT:0`
+  (`toolbelt 0.2.14 (native-mod, format native-1/7ec3f5b…/e59da90…, for 26.3)`),
+  `fits EXIT:0` (`7ec3f5b  made for`).
+- E2E default: `PASS` + **`EXIT:0`** (storage/click paths, menu, sneak
+  extracts, swap, radial pick/cycle/insert, occupied display, releaseToSwap,
+  outside-bounds, clip, wedge/tiles, recipes, anvil 2->9, tooltip, server
+  config, dyed belt, control leg).
+- Inverted `SELFTEST=1`: **`FAIL` + `EXIT:1`** at the nocircles leg
+  (`FAIL: SELFTEST (selftest, must fail): the wedge pick traded slot 2
+  (observed held: 'minecraft:iron_axe'), the nocircles check is alive`).
+- Mirror: `../_shared/evidence/github-actions-probes/toolbelt/run-50438281421/`;
+  e2e logs copied to `../_shared/evidence/toolbelt-topup12/` (4 logs, strict green).
+
+### Vision (hosted shots, read-open)
+
+The run exported 16 PNGs (`e2e-shots-50438281421`), mirrored to
+`../_shared/evidence/toolbelt/shots-50438281421/` with a sha256 manifest.
+All 16 were read-open and agree with their parsed legs (radial
+open/insert/empty-hand/display-empty, wedge vs tiles, outside default/hover,
+release hover/hub, clip hover, three tooltips, dyed vs plain belt);
+per-frame verdicts and hashes are in
+`../_shared/evidence/toolbelt-topup12/shots-verdicts-50438281421.txt`; the
+PNGs were deleted locally afterwards.
+
+Visual: screenshots read-open 16 frame(s), sha256 fbc6a3f3e9893a9a431737e3dd4dba3338e477e34ea1da998a45f2f5f8abf6b9 (aggregate of the 16 frame hashes, per-frame hashes in ../_shared/evidence/toolbelt-topup12/shots-verdicts-50438281421.txt), verdict recorded (16/16 agree with their parsed legs), PNGs deleted
+
+CI: backend=github (ROUTE_DECISION backend=github kind=full runner_label=ubuntu-24.04 run=50438281421); first tried github -> refused: admission queue-backlog (running 16/20, queued 29 >= 20); then circle -> failed: HTTP 403 CircleCI pipeline dispatch; fallback github queued (GHSLICE_ADMISSION_BYPASS=1)
+
+### Package (unchanged)
+
+`toolbelt.hmod` **77,811 B**, sha256
+`a3448fc23e6da7394e8ae32205e934a9649ee8c70bdd48fa50652d982306dac4`, 38
+entries, no packed `Cargo.lock`, `made_for 7ec3f5b…`; the hosted x2 build was
+byte-identical and `gh-slice.sh mirror` re-deployed the verified artifact to
+`ports/toolbelt/toolbelt.hmod`. No version bump: nothing changed in the product.
+
+### Gates on the final tree
+
+`check-slice.py toolbelt --strict` exit 0; `check-e2e-logs.py toolbelt
+--strict` exit 0; `check-e2e-logs.py toolbelt-topup12 --strict` exit 0
+(4 logs); `check-skills.py --notes ports/toolbelt --strict` exit 0;
+`--vision`/`--ci` on this section and the report exit 0;
+`verify-sdk-package.py toolbelt` exit 0.
+
+Cleanup: no local build artefact was created (hosted only); the 16 mirrored
+screenshot PNGs were deleted after the verdicts and hashes were recorded.
+`gh-slice.sh prepare`'s clone under /tmp/opencode was removed on exit.
+
+No changelog: no version lands.
+
+## Top-up slice 13 (standing re-gates + hosted re-proof) — AUDIT CLOSE, no bump (0.2.14 stands, 2026-12-21)
+
+Skills: superpowers/using-superpowers,writing-plans,test-driven-development,systematic-debugging,verification-before-completion; BeautifulRust/rust-best-practices
+
+Pin `7ec3f5b46c2cd06bff377e8080bffef3e7edff19` + mixins `e59da909…`
+(unchanged; the manifest already names it, so no recut). Gate census:
+`../_shared/evidence/toolbelt-topup13/gate-grep.txt` (surface.json sha256
+`1bb50067…`, ctl docs `24eb49b2…`, `register_slot` 0, `warp` 0 outside
+`warped_forest`, `curio` 23 hits with no Curios slot registration,
+`sewingkit` 0 in `registry-ids.txt`, jar sha1 `96862e5d…` / sha256 `918b3509…`
+with 176 entries); gate log:
+`../_shared/evidence/toolbelt-topup13/gate.log`.
+
+### Gate first (2026-12-21)
+
+- `licence-gate.py toolbelt` exit 0: `BSD-3-Clause status=ported -> dispatchable`.
+- `dispatch-gate.py toolbelt` exit 0: `OURS on main (status=ported): publish an Update, never an Add`.
+- Registry main head: `mods/toolbelt.toml` newest record **0.2.14** (package
+  sha256 `cef80497…3109bd`; entry file sha `baf3e061…`); **no open GitHub PR**
+  (`gh pr list -R horizon-rust/horizon-mods --search toolbelt --state open` ->
+  `[]`) and **no open GitLab MR** (project 89912220,
+  `search=toolbelt&state=opened` -> `[]`).
+- Delivered package at gate: **77,811 B**, sha256 `a3448fc2…6dac4`, manifest 0.2.14.
+- Jar inventory re-derived: `ToolBelt-1.21.1-2.2.10.jar`, 176 entries, families
+  unchanged (belt/pouch items, `BeltFinder` own-slot/Curios/debug,
+  `ToolBeltLayer`, `IItemInBelt`, `RadialMenuScreen`).
+- Next version 0.2.15 unused (main head 0.2.14, no open PR/MR).
+- Live owner check: exactly one toolbelt job (this slice) in the OpenCode job
+  list; no other live owner of the port.
+
+### Standing re-gate verdicts (all unchanged at 7ec3f5b)
+
+| Part | Verdict |
+|---|---|
+| wearing (equip/client readback) | `blocked(no worn-belt equip/client-readback surface at 7ec3f5b)` |
+| worn tick/renderer + `showBeltOnPlayers`/`beltItemScale` | `blocked(no worn-belt source)` |
+| radial-from-worn | `blocked(no client worn-belt readback)` |
+| pointer warp | `blocked(mod_screen_pointer_warp)` |
+| creative-tab readback | `blocked(no creative-tab content readback at 7ec3f5b)` |
+| hopper/item capability | `blocked(vanilla hopper does not compose into ITEM_ITEMS handler at 7ec3f5b; no in-tree pipe route composes either)` |
+| sewing-kit upgrades | `blocked(sewingkit not in registry)` |
+
+No TDD red was written: with no expressible behaviour at this pin there is
+nothing to test red-first; the gate evidence is the deliverable for those rows.
+
+### Hosted pipeline (run 50728254056)
+
+The dispatch was admission-refused: `ROUTE_DECISION backend=github kind=full
+runner_label=ubuntu-24.04`, then `ROUTE_ADMISSION backend=github allowed=no
+reason=circuit-open: queue-stalled …` (Sengi credits-exhausted, Groundbox
+quota-exhausted, CircleCI token invalid/suspended, Cloudflare
+platform-ineligible for a slice), and the circuit stayed open for hours
+because the queue watchdog re-opens it. `gh-slice.sh prepare` had already
+pushed `5cb48fe`; the workflow's push trigger created run **50728254056** for
+those exact bytes, which was watched (`gh-slice.sh watch`, sparse GraphQL,
+`RUN_CONCLUSION=success`, 2790 s) and mirrored. No second dispatch was made.
+
+- Ladder: `fmt EXIT:0`; unit **45 passed; 0 failed** `EXIT:0`; `clippy EXIT:0`;
+  package built x2 **byte-identical** (`BUILD_CMP=identical`,
+  `BUILD1_SHA256=BUILD2_SHA256=a3448fc2…`), `check EXIT:0`
+  (`toolbelt 0.2.14 (native-mod, format native-1/7ec3f5b…/e59da90…, for 26.3)`),
+  `fits EXIT:0` (`7ec3f5b  made for`).
+- E2E default: `PASS` + **`EXIT:0`** (storage/click paths, menu, sneak
+  extracts, swap, radial pick/cycle/insert, occupied display, releaseToSwap,
+  outside-bounds, clip, wedge/tiles, recipes, anvil 2->9, tooltip, server
+  config, dyed belt, control leg).
+- Inverted `SELFTEST=1`: **`FAIL` + `EXIT:1`** at the nocircles leg
+  (`FAIL: SELFTEST (selftest, must fail): the wedge pick traded slot 2
+  (observed held: 'minecraft:iron_axe'), the nocircles check is alive`).
+- Mirror: `../_shared/evidence/github-actions-probes/toolbelt/run-50728254056/`;
+  e2e logs copied to `../_shared/evidence/toolbelt-topup13/` (2 logs, strict green).
+
+### Vision (hosted shots, read-open)
+
+The run exported 16 PNGs (`e2e-shots-50728254056`), mirrored to
+`../_shared/evidence/toolbelt/shots-50728254056/` with a sha256 manifest.
+All 16 were read-open and agree with their parsed legs (radial
+open/insert/empty-hand/display-empty, wedge vs tiles, outside default/hover,
+release hover/hub, clip hover, three tooltips, dyed vs plain belt);
+per-frame verdicts and hashes are in
+`../_shared/evidence/toolbelt-topup13/shots-verdicts-50728254056.txt`; the
+PNGs were deleted locally afterwards.
+
+Visual: screenshots read-open 16 frame(s), sha256 2b70a8ab2c25f362a1e82d065eede8e22bea1ecafaca7cd752d974bbd2c4850e (aggregate of the 16 frame hashes, per-frame hashes in ../_shared/evidence/toolbelt-topup13/shots-verdicts-50728254056.txt), verdict recorded (16/16 agree with their parsed legs), PNGs deleted
+
+CI: backend=github (ROUTE_DECISION backend=github kind=full runner_label=ubuntu-24.04; the run was the push-triggered twin 50728254056 after dispatch admission was refused circuit-open); single backend: no other backend tried
+
+### Package (unchanged)
+
+`toolbelt.hmod` **77,811 B**, sha256
+`a3448fc23e6da7394e8ae32205e934a9649ee8c70bdd48fa50652d982306dac4`, 38
+entries, no packed `Cargo.lock`, `made_for 7ec3f5b…`; the hosted x2 build was
+byte-identical and `gh-slice.sh mirror` re-deployed the verified artifact to
+`ports/toolbelt/toolbelt.hmod`. No version bump: nothing changed in the product.
+
+### Gates on the final tree
+
+`check-slice.py toolbelt --strict` exit 0; `check-e2e-logs.py toolbelt
+--strict` exit 0; `check-e2e-logs.py toolbelt-topup13 --strict` exit 0
+(2 logs); `check-skills.py --notes ports/toolbelt --strict` exit 0;
+`--vision`/`--ci` on this section and the report exit 0;
+`verify-sdk-package.py toolbelt` exit 0.
+
+Cleanup: no local build ran (hosted only); the 16 mirrored screenshot PNGs
+were deleted after the verdicts and hashes were recorded; the prepared clone
+under `/tmp/opencode` was removed by `gh-slice.sh prepare` on exit.
+
+No changelog: no version lands.
+
+
+## Creative-tab lane readback + c666da0 re-cut (0.2.15)
+
+Skills: superpowers/using-superpowers,writing-plans,test-driven-development,systematic-debugging,verification-before-completion; BeautifulRust/rust-best-practices
+
+### Re-cut FIRST to c666da0
+
+`repin-port.sh toolbelt --apply` moved `[native] horizon` to
+`c666da0ce8ba97d5542e9d321d40f9df10455e29` and `mixins` to
+`4b21053b491513f3991272cca1898e39889de06c`, staged `.horizon/sdk/` from
+`ports/_shared/sdk/c666da0/`, and left the version at 0.2.14; the product change
+below bumped it to 0.2.15. No old-pin path remains in the port's tools, sources,
+manifests or README (`grep 7ec3f5b|e59da909|11cd443` over `tools/`, `src/`, both
+manifests and the README: 0 hits).
+
+### Gate first (logged)
+
+`../_shared/evidence/toolbelt-creativetablane/gate.log`: licence-gate exit 0
+(BSD-3-Clause dispatchable), dispatch-gate exit 0 (OURS on main -> Update, never
+Add), registry main head **0.2.14** (package sha256 `cef80497…3110`), no open
+PR/MR, delivered package at gate 77,811 B `a3448fc2…6dac4`, next version 0.2.15
+unused, exactly one live toolbelt session (this slice), jar inventory re-derived
+(176 entries, families unchanged).
+
+Census `../_shared/evidence/toolbelt-creativetablane/gate-census.txt` on the
+c666da0 surface: `method:prelude::ItemsHost::creative_tabs` (items.rs:126) and
+`::built_creative_tabs` (:133), `method:prelude::ItemsClientHost::creative_search_items`
+(:278), `handle:CreativeModeTabs::{tab,tabs_showing}`, `type:CreativeTabEdit` with
+`Append`/`InsertBefore`/`InsertAfter`/`Remove`, `hook:edit_creative_mode_tab_contents`
+with fields `tab`/`side`/`has_permissions`/`edits`. **`horizon-ctl` still has no
+direct creative-catalog command**, so the readback is a port command.
+
+### What shipped
+
+- `Hooks::edit_creative_mode_tab_contents`: on `minecraft:tools_and_utilities`
+  append `toolbelt:belt` then `toolbelt:pouch` (upstream `ToolBelt.java:145-152`,
+  now on the richer edit lane). `creativeTabProbe = lane` (server config, default
+  `default`) keeps the belt append and adds `InsertBefore` (the pouch),
+  `InsertAfter` (a nine-slot belt variant) and `Remove` (the tab's first default
+  stack, read with `creative_tabs()` inside the hook), so the in-game readback can
+  prove every edit kind against the default catalog.
+- `/toolbelt creativetabs` (the eleventh usage): reads `creative_tabs()`,
+  `built_creative_tabs()`, `tabs_showing(belt)`, both tools-tab tails with their
+  indexes, the removed probe stack's presence in each catalog, and the search
+  list's counts (from the built catalog's own `minecraft:search` tab, the
+  server-side form of the client-only `creative_search_items`) and prints one
+  `CT ` line per fact.
+- Pure rules in `src/runtime.rs`: `CreativeTabProbe` with `parse_creative_tab_probe`
+  and `label`, the `creativeTabProbe` key on `ServerConfig` (parse/format), and
+  `tail_of` (indexed tail formatting).
+
+### TDD - red, then green
+
+Tests first in `src/runtime.rs`
+(`the_creative_tab_probe_is_upstreams_shape_unless_the_config_says_lane`,
+`the_tail_names_the_last_entries_with_their_indexes`). Red run **51344728900**
+(Sengi, `ROUTE_DECISION backend=sengi kind=full`, ladder only, e2e skipped):
+unit `EXIT:101`, 16 compile errors, every one in the new tests (`E0433`
+`CreativeTabProbe`, `E0425` `parse_creative_tab_probe`/`tail_of`, `E0609` the
+probe field). The probe key was then moved from the client config to the server
+config (the readback runs on the server, which builds the catalog), and the
+field assertion moved with it. Green: run **51363455629** (GitHub-hosted
+`ubuntu-24.04`), unit **47 passed; 0 failed**, `EXIT:0` (`sdk-test-final` is the
+hosted `unit.log`); the README command name was then corrected and run
+**51379694160** rebuilt and redeployed the package (same legs green again).
+
+### In game (hosted, the delivered 0.2.15 bytes)
+
+Default shape, from `/toolbelt creativetabs` (run 51363455629, verbatim CT lines):
+
+```
+CT tabs=13 built=yes
+CT default-belt=minecraft:search
+CT built-belt=minecraft:search,minecraft:tools_and_utilities
+CT tail-default=156:minecraft:music_disc_lava_chicken,157:minecraft:music_disc_bounce
+CT tail-built=157:minecraft:music_disc_bounce,158:toolbelt:belt,159:toolbelt:pouch
+CT removed=minecraft:wooden_shovel default=1 built=1
+CT search total=2002 belt=1 pouch=1
+```
+
+The search tab is registry-wide, so the belt is in it by default (the harness
+asserts the category tab instead: the belt must NOT be in
+`minecraft:tools_and_utilities` by default). The belt and pouch are adjacent at
+the tab's end (indexes 158 and 159), appended after every default stack, and
+nothing is removed.
+
+With `creativeTabProbe = lane` rewritten across a relaunch (same run):
+
+```
+CT tail-built=157:toolbelt:pouch,158:toolbelt:belt,159:toolbelt:belt/9
+CT removed=minecraft:wooden_shovel default=1 built=0
+CT default-belt=minecraft:search
+```
+
+`InsertBefore` put the pouch directly before the belt, `InsertAfter` put the
+nine-slot belt directly after it, and `Remove` took the tab's first default
+stack (`minecraft:wooden_shovel`) out of the built catalog while the default
+catalog still shows it.
+
+The same two legs passed again in the rebuild run 51379694160, whose package
+is the delivered one.
+
+`SELFTEST=creativetab` (run **51370159597**, `gh workflow run` with
+`selftest_name=creativetab`): the inverted "the tab is absent" expectation fails
+on the belt's presence -
+`FAIL: SELFTEST (selftest: must fail): the belt is shown in minecraft:tools_and_utilities (observed 'minecraft:search,minecraft:tools_and_utilities'), the creative-tab check is alive`
++ `EXIT:1`. The nocircles inversion (the `SELFTEST=1` form) did not fire, which
+is how the log proves the family name reached the harness.
+
+### 0.2.15 ladder (hosted, runs 51363455629 + 51370159597)
+
+| Step | Route | Result |
+|---|---|---|
+| unit (red) | sengi 51344728900 | 16 compile errors, TEST_EXIT:101 |
+| fmt | github 51363455629 | FMT EXIT:0 |
+| unit | github 51363455629 | 47 passed, 0 failed, EXIT:0 |
+| clippy | github 51363455629 | EXIT:0, 0 warnings |
+| package build x2 | github 51363455629 | both EXIT:0, byte-identical (`BUILD_CMP=identical`), 82,145 B |
+| check | github 51363455629 | `toolbelt 0.2.15 (native-mod, format native-1/c666da0…/4b21053b…, for 26.3)`, EXIT:0 |
+| fits | github 51363455629 | `c666da0  made for`, EXIT:0 |
+| e2e default | github 51363455629 | PASS + EXIT:0 (every prior leg + both creative legs) |
+| e2e SELFTEST=creativetab | github 51370159597 | FAIL + EXIT:1 at the creative-tab leg (marker `(selftest: must fail)`) |
+| rebuild after the README fix | github 51379694160 | ladder + e2e default green again; package re-deployed |
+
+The package: **82,145 B**, SHA-256
+`14ccb7cecea18e0a8f0443b5f601735f6741fe16a403cb1e1166e6983d2707c8`, **38
+entries**, no packed `Cargo.lock`, `made_for c666da0ce8ba97d5542e9d321d40f9df10455e29`
+(run 51379694160; the README command name was corrected after run 51363455629's
+bytes `d1f9f0fd…` were first built). Supersedes 0.2.14 (77,811 B, SHA-256
+`a3448fc23e6da7394e8ae32205e934a9649ee8c70bdd48fa50652d982306dac4`).
+Held, not published by this slice: the orchestrator appends the Update record.
+
+Visual: screenshots read-open 16 frame(s), sha256 f0caf7909e66f059228d7c8e297ea9e713aa2dcf40dfa8fb860c44970bf4a22a,6c12b659aac1a369ed67c3c0d21e400c7ee795dbc97741c8d56825b59c63ea37,a0ffc7a862a3ea3b82b91a402357323bf9757e42c02d1cd34f36c5d86da6148d,f525eb99a777bb272005a6e4bef5997a1d338edc9a75a70c6638290fdb12668f,9e572acc8a6e944609bccc65fd0bbb15ee0f8cde9ee88acf47f3352feb8a2012,dd52dd13af24d483e9e5af6938b67a70c839e185dea683d63ddaa0143f95a856,0c8153a8ff3835aa6affed88bafb03d8c4ce7c9599db3a356cdb10b63912629c,3964d3c2c4bc9a190414ab2d1ff328d232b6ab87dbcb54b72797ff40322110a8,a7cbfbd6da2502056d31716814b02c92ff119742547a2812b301c4f174a95c59,53feb9e19f442b7bf88d99b6469233b5f1a795eb22ef6bd7f776fad1859c28e4,516c152b56e6cc248c05e28bdf9d822b17442e48ed3aefa4c2edfc84b0dc7078,411aa06ea7c96b01f72ef6d1f547bdcc5b00f520b9ba31239019f8740e6fbd08,fe3f2712d31c3079e32cc063e361fdea3abaa6aecbee60d68d6f0fa9c683c9de,d617f8733588b967946348e6991a745b93b62bd968b65bc04be043b85a656fae,81909b96d04b0849b3ad0ad08059c9e70aed5e8be27a5c252c403119f7c9a3d3,ae9b20c9b3d963eb67c7f8a5297ee80316efad35c1e2a7328a9f713fee500dee (all 16 frame hashes, same order as ../_shared/evidence/toolbelt/shots-51379694160/shots-manifest.txt; per-frame verdicts in ../_shared/evidence/toolbelt/shots-verdicts-51379694160.txt), verdict recorded (16/16 agree with their parsed legs), PNGs deleted
+
+CI: backend=github (ROUTE_DECISION backend=github kind=full runner_label=ubuntu-24.04; run 51363455629 push-triggered, run 51370159597 via gh workflow run with selftest_name=creativetab); single backend: no other backend tried
+
+Changelog 0.2.15 for the publisher (verbatim):
+
+"Creative-tab membership, proven in game at Horizon c666da0: the belt and the pouch now join the tools creative tab through the richer edit lane, and /toolbelt creativetabs reads the creative catalog back (which tabs show the belt, the tools tab's order around it, and the search list's counts), since horizon-ctl has no direct creative-catalog command. With creativeTabProbe=lane in toolbelt-server.toml the same hook proves the ordered edit kinds in game - insert before, insert after and remove each changed the parsed catalog exactly - and the search list still carries both items. Re-cut to c666da0 (mixins 4b21053b); no other behaviour changes."
+
+## Wearing re-gate at c666da0 (evidence-only, no bump) — 0.2.15 stands (2026-12-23)
+
+Skills: superpowers/using-superpowers,writing-plans,test-driven-development,systematic-debugging,verification-before-completion; BeautifulRust/rust-best-practices
+
+Pin `c666da0ce8ba97d5542e9d321d40f9df10455e29` + mixins `4b21053b491513f3991272cca1898e39889de06c` (already in the manifest: no recut, no double bump; version 0.2.15 unchanged). Gate: `../_shared/evidence/toolbelt-topup14/gate.log`; census: `../_shared/evidence/toolbelt-topup14/gate-grep.txt`.
+
+### Gate first
+
+- `licence-gate.py toolbelt` exit 0 (BSD-3-Clause dispatchable); `dispatch-gate.py toolbelt` exit 0 (OURS on main -> Update, never Add).
+- Registry main newest **0.2.14** (`cef80497…3110`); open PR **#3780** `Update toolbelt 0.2.15` is the 0.2.15 publication in flight. Delivered package **82,145 B** sha256 `14ccb7ce…2707c8`, manifest 0.2.15. No 0.2.16: no product change this slice.
+
+### Wearing re-gate at c666da0 (the brief's three parts, in order)
+
+1. **Slot registrar: ABSENT.** `register_slot` -> 0 in the c666da0 source; the only mod-slot ids in the 19,400-id surface are the owner-called notices `fn:item::mod_slots::native_mod_slot_changed` / `..._will_change` ("the mod calls ... with its host from its own transaction; the game does not know these slots"). `NamedSlotGroup` (new `slots` coverage) is attribute-modifier slot coverage, not an inventory slot.
+2. **PlaceProvider/ItemPlace equip path: storage only, no equip path.** `impl PlaceProvider` -> 2 (`Charms`, `LyingPlace`); `ItemPlace::PlayerSlot` is "0..36 ..., the armour 100..=103 ..., the off hand -106" (no 41/42); `MenuSlotStorage` is `HeldItem`/`EntityItems`/`ModItem` (+ the new `MenuSlotPlace::Result` wrapper); `ENTITY_ITEMS` is "for a living non-player entity"; the raw `set_inventory_slot` 0..42 write is not an equip path, and `can_equip` covers only vanilla equipment slots ("head, chest, legs, feet, mainhand, offhand, and body or saddle from a dispenser").
+3. **Client/ctl worn readback: ABSENT for worn sources.** `local_inventory` is "the local player's 36 main inventory slots ... the off hand, armor, the crafting grid and the cursor excluded"; `living_equipment` on a player body is None ("a player has no body or saddle slot"); `ctl inventory` is "Hotbar, main inventory, armor, offhand, carried stack and item counts" (no body/mod slots); `curio` -> 0 in the whole SDK.
+
+Verdicts: wearing `blocked(no worn-belt equip/client-readback surface at c666da0)`; worn tick/renderer + `showBeltOnPlayers`/`beltItemScale` `blocked(no worn-belt source)`; radial-from-worn `blocked(no client worn-belt readback)`. The pin's slot-family changes (from its own `sdk.json`: 42 changed slot ids, 4 equip ids, 0 curio, 0 worn) are menu/screen/attribute/vanilla-armour surfaces; none registers a mod slot or equips into one. No TDD red was written: with no expressible worn rule there is nothing to test red-first.
+
+### Hosted re-proof (run 51399271156)
+
+`gh-slice.sh dispatch toolbelt` resolved to the existing completed push twin 51379694160 on the same head, so a fresh run of the same bytes was started with the documented manual fallback: `gh workflow run test-pipeline.yml -R AdLf0208/tool_belt --ref test/github-actions-toolbelt -f runner_label=ubuntu-24.04` -> run **51399271156** on head `32e7864b` (the exact 0.2.15 tree), `ROUTE_DECISION backend=github kind=full runner_label=ubuntu-24.04` (availability-aware: github 14/20; sengi backlog 5>=4; groundbox probe-failed; circle token invalid; cloudflare platform-ineligible). Conclusion **success**: ladder `fmt EXIT:0`, unit **47 passed; 0 failed** `EXIT:0`, `clippy EXIT:0`, package build x2 byte-identical (`BUILD_CMP=identical`, both `14ccb7ce…`), `check EXIT:0`, `fits EXIT:0` (`c666da0  made for`), `native-build EXIT:0`; e2e default **PASS + EXIT:0**; inverted SELFTEST **FAIL + EXIT:1** (`the wedge pick traded slot 2 (observed held: 'minecraft:iron_axe'), the nocircles check is alive`). `gh-slice.sh mirror` deployed the package (82,145 B, `14ccb7ce…`) and recorded `SHOT_GATE=PASS frames=16`. Mirror ran twice: the first attempt recorded `SHOT_GATE=FAIL reason=missing-e2e-shots-artifact` on a transient API listing failure (the artifact exists, 3,085,384 B); the retry mirrored all four artifacts clean.
+
+Visual: screenshots read-open 16 frame(s), sha256 b42553e52daecff1517f7009a44f167f008f4a5df31ebd0b851f65bb6b609128,1ed4ad1955c16339785f824591969376aa34c2121eaaa73489e9042f38668eb2,8a638a4d862326fa24736278b08d3d2b111cbc0101a541b0bbd906dbcc0a70d9,ebacb755114ae3ae1d9ea845fc5c060d142e70bdc3422b28bbf897357ef19ce2,0f06abbe1ac033a6464913b2faac4b4d69fb31dc27f2c043e913ac26d7874cf6,ef7a15204bb525d8f5df1f5dc0e1345870818160218f5e161dd25a33e5a3deb7,372051d896e322ba5e6d817b0ca02c7f9d2acbf5f4f5c23d76acb25784b36488,31e1422ac3f14b02edf12d39069044466ff100181829e2d386d45b70e9931a77,005e237dcce8abca9b5042490d155eff51d3387d1418eb259bcda66e6049d22f,11b8d9575ae4d98a4600f1d6087e8758b50783d83c349925980cebb2d5d2e971,d2db4dfb5d95f0b8bef1e5328291e2f51ee12b40383baab10bf90988f6704106,4f9faeb8168cea24f1a5a4c23e79b13ebcf01691454ecf6a02a035b9b642f53c,1444a5e7107313d46f86adafdefc54c0d0d168e2e43c805808f34a4dddb721ea,48191a3a53646d90b08d04b4771ed598e19b7851a14e532554cebf655d8568be,b35026732c06b14d242eaf46f542f954a27b2fc488730977a3b8ca32472c49e7,462bf496645c8c9a4edf17904466e8ab47ba69f9d855ba2dde04d7d3b250dfc9 (all 16, same order as ../_shared/evidence/toolbelt/shots-51399271156/shots-manifest.txt; per-frame verdicts in ../_shared/evidence/toolbelt-topup14/shots-verdicts-51399271156.txt), verdict recorded (16/16 agree with their parsed legs), PNGs deleted
+
+CI: backend=github (ROUTE_DECISION backend=github kind=full runner_label=ubuntu-24.04); single backend: no other backend tried
+
+No changelog: no version lands.
+
+## Re-cut to ee172b7 + wearing re-gate (evidence-only, 0.2.16, 2026-12-24)
+
+Skills: superpowers/using-superpowers,writing-plans,test-driven-development,systematic-debugging,verification-before-completion; BeautifulRust/rust-best-practices
+
+Owner-directed re-cut to the campaign pin Horizon
+`ee172b7b26ebc080a62d0914363e5e3c4de68c84` + mixins
+`4b21053b491513f3991272cca1898e39889de06c` (launcher 0.2.123, game
+26.4.1) and first wearing re-gate at the new surface. Re-cut with
+`bash ports/tools/repin-port.sh toolbelt --bump patch --apply` (manifest
+0.2.15→0.2.16, `game` 26.3→26.4.1, `horizon` c666da0→ee172b7,
+`.horizon/sdk/` staged from `ports/_shared/sdk/ee172b7`; `Cargo.toml`
+version matched to 0.2.16).
+
+### Gate first
+
+`../_shared/evidence/toolbelt-topup15/gate.log` and `gate-grep.txt`:
+`licence-gate.py toolbelt` exit 0 (BSD-3-Clause dispatchable);
+`dispatch-gate.py toolbelt` exit 0 (OURS on main → Update, never Add);
+registry main newest **0.2.15** (`14ccb7ce…2707c8`, PR #3780 MERGED,
+read 2026-12-24 via `gh pr list`), no open PR for toolbelt.
+Recut surface census (`recut-census.txt`): the delivered 0.2.15
+`uses.json` **570 entries: 570 same hash, 0 changed, 0 absent** against the
+ee172b7 surface (20,212 ids). `ee172b7`'s 15 `surface.changes` are four
+old-SDK wire-form restorations, tab-list/hand-FOV/slot-highlight hooks and
+methods — none is a slot registrar, a mod-slot equip path or a worn-belt
+readback (0 changes matching `worn`, `curio`, `equip`).
+
+### Wearing re-gate at ee172b7 (the brief's three parts, in order)
+
+1. **Slot registrar: ABSENT.** `register_slot` → 0 in the ee172b7 source;
+   `mod_slot_will_change`/`mod_slot_changed` are still owner-called notices
+   ("the game does not know these slots",
+   `horizon-mod-vocab/src/hooks/mod_slot_will_change.rs:12`), and
+   `src/item/mod_slots.rs` says they are "Called by a mod from its own
+   transaction, with the host it is running under" — the game never fires
+   them on its own. `NamedSlotGroup` is attribute-modifier slot coverage.
+2. **PlaceProvider/ItemPlace equip path: storage only, no equip path.**
+   `impl PlaceProvider` → 2 (`Charms`, `LyingPlace`), registered with
+   `place_provider(name, Arc<dyn PlaceProvider>)`
+   (`horizon-mod-api/src/parts/items.rs:1998`); `ItemPlace::Mod` is a mod's
+   own read/write place, `MenuSlotStorage::ModItem` backs a stack's *contents*
+   there — not equipping into it. `ItemPlace::PlayerSlot` is
+   "0..36 ..., the armour 100..=103 ..., the off hand -106" (no 41/42;
+   this port's `place_of(41) == None`). `ItemPlace::Equipment` reaches
+   `ENTITY_ITEMS`, whose `EquipmentSlot` is the vanilla eight
+   (`MainHand, OffHand, Feet, Legs, Chest, Head, Body, Saddle`), and
+   `ENTITY_ITEMS` is for a living non-player entity. `player_set_inventory_slot`
+   is a raw server write ("without the slot's item check ... InventoryMenu
+   has no 41 or 42"), not an equip path; `can_equip` covers only vanilla
+   equipment slots.
+3. **Client/ctl worn readback: ABSENT for worn sources.**
+   `local_inventory` is "the local player's 36 main inventory slots ...
+   the off hand, armor, the crafting grid and the cursor excluded";
+   `player_inventory_slots` (0..42) is server-only (`WorldOnly`);
+   `living_equipment(Body)` is None for a player ("a player has no body or
+   saddle slot"); `ctl inventory` is "Hotbar, main inventory, armor,
+   offhand, carried stack and item counts" (no body 41, no mod slots).
+   `curio` → 24 hits, all doc strings/examples naming `curios:ring`, no
+   Curios slot registry.
+
+Verdicts: wearing `blocked(no worn-belt equip/client-readback surface at
+ee172b7)`; worn tick/renderer + `showBeltOnPlayers`/`beltItemScale`
+`blocked(no worn-belt source)` (ee172b7 adds
+`hook:register_client_item_extensions` and `hook:render_worn_equipment`,
+both for vanilla worn equipment slots); radial-from-worn
+`blocked(no client worn-belt readback)`; pointer warp
+`blocked(mod_screen_pointer_warp)`; hopper composition
+`blocked(vanilla hopper does not compose into ITEM_ITEMS handler)`;
+sewing-kit upgrades `blocked(sewingkit not in registry)`. No TDD red was
+written: with no expressible worn rule there is nothing to test red-first.
+
+### Hosted re-proof (run 51653445173, GitHub, `ROUTE_DECISION backend=github kind=full runner_label=ubuntu-24.04`)
+
+`gh-slice.sh prepare` pushed head `85089cd6` on
+`AdLf0208/tool_belt@test/github-actions-toolbelt`; `dispatch` selected
+GitHub (availability-aware least-utilization: github 10/20 the only
+eligible provider — sengi backlog 4 ≥ 4, groundbox quota-exhausted, circle
+token invalid, cloudflare platform-ineligible). Run **51653445173**,
+conclusion **success** (`JOBS ladder=success e2e=success`) on the prepared
+26.4.1 resources (`nightly-2026-12-24-ee172b7`, `prepare EXIT:0`).
+
+- Ladder: `fmt EXIT:0`; unit **47 passed; 0 failed**, `EXIT:0`;
+  `clippy EXIT:0` (0 warnings); package build x2 byte-identical
+  (`BUILD_CMP=identical`, both `f79df2af…0dcf76`) `EXIT:0`;
+  `check EXIT:0` (`toolbelt 0.2.16 (native-mod,
+  format native-1/ee172b7…/4b21053b…, for 26.4.1)`); `fits EXIT:0`
+  (`ee172b7  made for`); `native-build EXIT:0`
+  (`native-ee172b7-11e9fceb3784`); `verify-sdk-package.py toolbelt` →
+  `1/1 package(s) verified`, `VERIFY_EXIT:0`.
+- e2e default **PASS + EXIT:0** (every prior leg green on 26.4.1, control
+  leg included). Inverted SELFTEST **FAIL + EXIT:1** —
+  `FAIL: SELFTEST (selftest, must fail): the wedge pick traded slot 2 (observed held: 'minecraft:iron_axe'), the nocircles check is alive`.
+- `gh-slice.sh mirror` deployed `hmod-package-51653445173` to
+  `ports/toolbelt/toolbelt.hmod` (`PACKAGE_SIZE=82155`,
+  `PACKAGE_SHA256=f79df2af2ced34634fc0f8a949dd2271c972133643eb6a8ed94efc95fc0dcf76`,
+  matching `package-manifest.txt`) and recorded
+  `SHOT_GATE=PASS run=51653445173 mod=toolbelt frames=16`.
+  Mirror dir: `../_shared/evidence/github-actions-probes/toolbelt/run-51653445173/`.
+
+The package: **82,155 B**, SHA-256
+`f79df2af2ced34634fc0f8a949dd2271c972133643eb6a8ed94efc95fc0dcf76`,
+38 entries, no packed `Cargo.lock`, `made_for
+ee172b7b26ebc080a62d0914363e5e3c4de68c84`. Supersedes 0.2.15 (82,145 B,
+SHA-256 `14ccb7cecea18e0a8f0443b5f601735f6741fe16a403cb1e1166e6983d2707c8`
+at c666da0). The 10-byte delta is the pin/game identity strings; no
+behaviour code changed. Held, not published by this slice: the orchestrator
+appends the Update record.
+
+Visual: screenshots read-open 16 frame(s), sha256 7f90a9bbcf7e87896218efbd6913bae10d8368c4b7ce43aabdee169130b8c579,1b6d26aadc4a8044fa66cc125b40136d70af7c8966d220372f3afd01d6aef102,6f050a5aff9a9e159800f67bcadd4f7d040a6694cd944dac6b71fecc947b6e30,ebec77037dfb6f0d9cf58d5feca419e44dba3c5c70056f8cb18d9b80d4092964,36595f2a41d70cf44955df3f3be1f46ec94dcf153da40952b3e15234befeada8,d249f4082872e6c011a6d3d4e15f691907c424998cb276d62478fbb4375599d7,de4cfa0832a422349fc1f6bcf93be668f8c36cc67d4dd2aa102b1d14fbd6836b,ed0bc13ec0b213f268f27021019c20575fd2245ae4bd5b785035d8f1f64c399d,4539634032e168617b9c505b120588898f7906704151bfacf392b750bef67595,2553619b9ee2ff0faba061e8e3c1e85772fa96f8fa388aeb6526d73879534de7,a803b23f663fec223ab29db8becff0348695e61bf62d1244f9b2abf06fba7b90,9ef09348fd587506955d5ed682ad40b3097f4e23dc44bffbdfbeffe2a4ea63bf,ab5e2172482e454ca13aff94ed98846afa65c8bd4cad146792416100cb49b5c4,d0d072f1c5c83e2707352cde20668e5c81001210bbb5c6e7793d74e03a988bc4,fbeafbc0c6a86fb1467dd2f5fdeb83fce3ca42a4b94a931787bb5362dc34808a,893d0da7540dcc5d14fd1ff77fc0d3d3033d9de0e225b59c4ac6c848ccab64e5 (all 16, same order as ../_shared/evidence/toolbelt/shots-51653445173/shots-manifest.txt; per-frame verdicts in ../_shared/evidence/toolbelt-topup15/shots-verdicts-51653445173.txt), verdict recorded (16/16 agree with their parsed legs), PNGs deleted
+
+CI: backend=github (ROUTE_DECISION backend=github kind=full runner_label=ubuntu-24.04); single backend: no other backend tried
+
+Changelog 0.2.16 for the publisher (verbatim):
+
+"Re-cut to Horizon ee172b7 (mixins 4b21053b unchanged, game 26.4.1, launcher 0.2.123); no behaviour change in the shipped code (all 570 used surface entries keep the same hash). Every prior in-game leg re-proved green on 26.4.1 in the hosted default run: belt storage, both click paths, radial wheel, dyed belt, recipes, anvil chain, tooltip, server config and the inverted SELFTEST, with 16 read-opened frames agreeing. Wearing the belt remains blocked: re-gated at ee172b7, no slot registrar, mod-slot equip path or client/ctl worn readback has landed."
+
 ## Next slice
 
-First, per the blocked-slice rule: re-gate wearing at the next pin before
-other work (watch for a mod-slot registrar, an equip surface for a mod place
-or body slot, and a client worn-belt readback; the gate logs in
-`evidence/toolbelt-wearing/gate-grep.txt` (11cd443),
-`evidence/toolbelt-dyedbelt/gate-grep.txt`,
-`evidence/toolbelt-radialremainder/wearing-regrep.txt`,
-`evidence/toolbelt-serverconfig/gate-grep.txt` and
-`evidence/toolbelt-occupieddisplay/gate-grep.txt` and
-`evidence/toolbelt-releasetoswap/gate-grep.txt` (7ec3f5b) are the checklist —
-`MenuSlotPlace.ModItem` contents-backing and `menu_slot_pickup` are the newest
-near-miss surfaces). The next landed slice after that re-gate is the
-the hopper/item-capability bridge (Coverage row: upstream exposes the
-belt's storage through NeoForge `Capabilities.Item`, so hoppers and pipes
-can move tools in and out of a belt item). It fits the tier (content +
-machines: the landed storage engine exposed through the pin's
-item-container capability instead of through menus/commands). The in-game
-assertion that would prove it: a hopper feeding a container holding the
-belt inserts a tool into the belt's first empty slot (exact `/toolbelt
-info` readout + hopper inventory count dropping), and a hopper extracting
-from that container takes the stored tool out exactly, inverted under
-`SELFTEST`. Gate the upstream capability shape first and report
-`blocked(<symbol>)` precisely per part if it is absent. Sewing-kit
-upgrades remain blocked on the `sewingkit` mod not being in the registry,
-and the pointer warp stays blocked(mod_screen_pointer_warp).
+Standing re-gates at ee172b7 (all re-derived above): wearing (`blocked(no worn-belt equip/client-readback surface at ee172b7)`), pointer warp (`blocked(mod_screen_pointer_warp)`), hopper composition (`blocked(vanilla hopper does not compose into ITEM_ITEMS handler)`), sewing-kit upgrades (`blocked(sewingkit not in registry)`), then the worn-renderer pair (`showBeltOnPlayers`, `beltItemScale`), which shares the wearing root. The next real slice is whichever of these unblocks at a new pin; the in-game assertion if the wearing surface appears: equip the belt into the worn slot and assert `ctl inventory` reports it there while `/toolbelt info` reads its contents from the worn source; the counterfactual today is the belt staying in the main inventory with the readout ignoring any worn copy.
